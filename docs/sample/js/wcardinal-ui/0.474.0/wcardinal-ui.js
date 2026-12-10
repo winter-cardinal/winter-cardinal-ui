@@ -1,5 +1,5 @@
 /*!
- Winter Cardinal UI v0.473.0
+ Winter Cardinal UI v0.474.0
  Copyright (C) 2019-2026 Toshiba Corporation
  SPDX-License-Identifier: Apache-2.0
 
@@ -4688,6 +4688,9 @@
      * SPDX-License-Identifier: Apache-2.0
      */
     /* eslint-disable prettier/prettier */
+    // Implementation Note:
+    // These values are persisted in serialized data. Never change existing values;
+    // add new capabilities using unused higher bits.
     var NONE = 0x0;
     var ID = 0x1;
     var POSITION = 0x2;
@@ -4701,21 +4704,21 @@
     var FILL$1 = 0x200;
     var STROKE$1 = 0x400;
     var STROKE_SIDE = 0x800;
-    var STROKE_STYLE_SCALING = 0x1000;
-    var STROKE_STYLE_COSMETIC = 0x2000;
+    var BORDER_RADIUS = 0x1000;
+    var TEXT$2 = 0x2000;
+    var TEXTURE = 0x4000;
+    var DATA = 0x8000;
+    var ACTION = 0x10000;
+    var CURSOR$1 = 0x20000;
+    var ORDER_IN_LAYER = 0x40000;
+    var CHILDREN$1 = 0x80000;
+    var DATA_MAPPING = 0x100000;
+    var LINE = 0x200000;
+    var LINE_TAIL = 0x400000;
+    var LINE_HEAD = 0x800000;
+    var STROKE_STYLE_SCALING = 0x1000000;
+    var STROKE_STYLE_COSMETIC = 0x2000000;
     var STROKE_STYLE = STROKE_STYLE_SCALING | STROKE_STYLE_COSMETIC;
-    var BORDER_RADIUS = 0x4000;
-    var TEXT$2 = 0x8000;
-    var TEXTURE = 0x10000;
-    var DATA = 0x20000;
-    var ACTION = 0x40000;
-    var CURSOR$1 = 0x80000;
-    var ORDER_IN_LAYER = 0x100000;
-    var CHILDREN$1 = 0x200000;
-    var DATA_MAPPING = 0x400000;
-    var LINE = 0x800000;
-    var LINE_TAIL = 0x1000000;
-    var LINE_HEAD = 0x2000000;
     var ANGLE$1 = 0x4000000;
     var COORDINATE = POSITION | WIDTH$1 | HEIGHT$1 | ROTATION$1 | SKEW;
     var SHAPE = REPLACING | GROUPING | FILL$1 | STROKE$1 | STROKE_STYLE | LINE | LINE_TAIL | LINE_HEAD;
