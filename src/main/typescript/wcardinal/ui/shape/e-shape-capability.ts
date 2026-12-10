@@ -5,6 +5,10 @@
 
 /* eslint-disable prettier/prettier */
 
+// Implementation Note:
+// These values are persisted in serialized data. Never change existing values;
+// add new capabilities using unused higher bits.
+
 const NONE			= 0x0;
 
 const ID			= 0x1;
@@ -21,25 +25,26 @@ const UNGROUPING	= 0x100;
 const FILL			= 0x200;
 const STROKE		= 0x400;
 const STROKE_SIDE	= 0x800;
-const STROKE_STYLE_SCALING = 0x1000;
-const STROKE_STYLE_COSMETIC = 0x2000;
+const BORDER_RADIUS	= 0x1000;
+
+const TEXT			= 0x2000;
+const TEXTURE		= 0x4000;
+const DATA			= 0x8000;
+const ACTION		= 0x10000;
+const CURSOR		= 0x20000;
+const ORDER_IN_LAYER= 0x40000;
+
+const CHILDREN		= 0x80000;
+
+const DATA_MAPPING	= 0x100000;
+
+const LINE			= 0x200000;
+const LINE_TAIL		= 0x400000;
+const LINE_HEAD		= 0x800000;
+
+const STROKE_STYLE_SCALING = 0x1000000;
+const STROKE_STYLE_COSMETIC = 0x2000000;
 const STROKE_STYLE = STROKE_STYLE_SCALING | STROKE_STYLE_COSMETIC;
-const BORDER_RADIUS	= 0x4000;
-
-const TEXT			= 0x8000;
-const TEXTURE		= 0x10000;
-const DATA			= 0x20000;
-const ACTION		= 0x40000;
-const CURSOR		= 0x80000;
-const ORDER_IN_LAYER= 0x100000;
-
-const CHILDREN		= 0x200000;
-
-const DATA_MAPPING	= 0x400000;
-
-const LINE			= 0x800000;
-const LINE_TAIL		= 0x1000000;
-const LINE_HEAD		= 0x2000000;
 
 const ANGLE			= 0x4000000;
 
