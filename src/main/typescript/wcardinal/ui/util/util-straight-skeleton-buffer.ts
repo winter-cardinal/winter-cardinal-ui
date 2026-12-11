@@ -142,12 +142,13 @@ export class UtilStraightSkeletonBufferBuilder {
 		const indexToLengthToIv = this._ivs.get(wavefront);
 		if (indexToLengthToIv != null) {
 			const vertices = this._vertices;
+			const shift: [number, number] = [0, 0];
 			const work: [number, number] = [0, 0];
 			const edges = this.calcEdges(wavefront);
 			indexToLengthToIv.forEach((lengthToIv, index) => {
-				this.calcShift(wavefront, index, distance, edges, work);
-				const dx = work[0];
-				const dy = work[1];
+				this.calcShift(wavefront, index, distance, edges, work, shift);
+				const dx = shift[0];
+				const dy = shift[1];
 				lengthToIv.forEach((iv) => {
 					const iv2 = iv << 1;
 					vertices[iv2] += dx;
@@ -204,6 +205,7 @@ export class UtilStraightSkeletonBufferBuilder {
 		index: number,
 		distance: number,
 		edges: UtilStraightSkeletonBufferEdges,
+		work: [number, number],
 		result: [number, number]
 	): void {
 		const sindex = this.findShiftSource(wavefront, index);
@@ -221,7 +223,6 @@ export class UtilStraightSkeletonBufferBuilder {
 		// Keep it between the shifted ends of the edge. Otherwise, the edge is flipped.
 		const points = wavefront.points;
 		const normals = wavefront.normals;
-		const work: [number, number] = [0, 0];
 		this.calcShiftAt(wavefront, ia, distance, work);
 		const ax = points[ia] + work[0];
 		const ay = points[ia + 1] + work[1];
