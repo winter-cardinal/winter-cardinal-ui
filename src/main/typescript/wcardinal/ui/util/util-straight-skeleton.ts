@@ -407,7 +407,7 @@ export class UtilStraightSkeletonWavefront {
 			m.splice(index + 2, 0, nmx, nmx);
 
 			// Insert a vertex to parent vertices.
-			// The inserted vertex moves along the normal of the edge, not along the edge,
+			// The inserted vertex is moved from the parent edge by the normal,
 			// so the ratio in the parent is calculated from the position moved back by the normal.
 			const pp = parent.points;
 			const ppl = pp.length;
@@ -420,8 +420,8 @@ export class UtilStraightSkeletonWavefront {
 			let pr = r;
 			if (0 < pdd) {
 				const distance = this.distance - parent.distance;
-				const bx = p[index + 2] + distance * nx;
-				const by = p[index + 3] + distance * ny;
+				const bx = p[index + 2] - distance * nx;
+				const by = p[index + 3] - distance * ny;
 				pr = ((bx - ppx) * pdx + (by - ppy) * pdy) / pdd;
 				// The edge in the parent can be extended by a reflex vertex in the child.
 				// In such a case, the inserted vertex is placed at the end of the edge.
