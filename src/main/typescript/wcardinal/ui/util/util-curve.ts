@@ -31,10 +31,6 @@ const vdot = (x0: number, y0: number, x1: number, y1: number): number => {
 	return x0 * x1 + y0 * y1;
 };
 
-const vlen = (x0: number, y0: number): number => {
-	return Math.sqrt(vdot(x0, y0, x0, y0));
-};
-
 const vcross = (x0: number, y0: number, x1: number, y1: number): number => {
 	return x0 * y1 - y0 * x1;
 };
@@ -74,6 +70,14 @@ const pset = (
 	a[1] = angle2;
 	a[2] = angle3;
 	return result;
+};
+
+const pset0 = (x: number, y: number, result: UtilCurveParameter): UtilCurveParameter => {
+	return pset(x, y, 0, 0, 0, 0, 0, 0, 0, result);
+};
+
+const isTooSmall = (target: number, scale: number): boolean => {
+	return target <= scale * Number.EPSILON;
 };
 
 const pcopy = (source: UtilCurveParameter, result: UtilCurveParameter): UtilCurveParameter => {
@@ -131,6 +135,13 @@ export class UtilCurve {
 		const d12x = x2 - x1;
 		const d12y = y2 - y1;
 
+		const d1 = vdot(d01x, d01y, d01x, d01y);
+		const d2 = vdot(d12x, d12y, d12x, d12y);
+		const dmax = Math.max(d1, d2);
+		if (isTooSmall(d2, dmax)) {
+			return pset0(x1, y1, result);
+		}
+
 		const m1x = x0 + d01x * 0.5;
 		const m1y = y0 + d01y * 0.5;
 		const m2x = x1 + d12x * 0.5;
@@ -147,9 +158,8 @@ export class UtilCurve {
 			if (0 <= vdot(d01x, d01y, d12x, d12y) || length <= 2) {
 				const a = 0.01;
 				const s = Math.sin(a);
-				const l1 = vlen(d01x, d01y);
-				const l2 = vlen(d12x, d12y);
-				return pset(x1, y1, 0, 0, d12x / s, d12y / s, (-a * l1) / l2, 0, a, result);
+				const t = Math.sqrt(d1 / d2);
+				return pset(x1, y1, 0, 0, d12x / s, d12y / s, -a * t, 0, a, result);
 			} else {
 				det = threshold;
 			}
@@ -224,8 +234,15 @@ export class UtilCurve {
 			return pset(x1, y1, 0, 0, d12x / s, d12y / s, -a, 0, a, result);
 		}
 
-		const l0 = vlen(d10x, d10y);
-		const l2 = vlen(d12x, d12y);
+		const d0 = vdot(d10x, d10y, d10x, d10y);
+		const d2 = vdot(d12x, d12y, d12x, d12y);
+		const dmax = Math.max(d0, d2);
+		if (isTooSmall(d0, dmax) || isTooSmall(d2, dmax)) {
+			return pset0(x1, y1, result);
+		}
+		const l0 = Math.sqrt(d0);
+		const l2 = Math.sqrt(d2);
+
 		const cos = vdot(d10x, d10y, d12x, d12y) / (l0 * l2);
 		const amax = Math.acos(cos);
 		let acurrent = amax * 0.5;
