@@ -10,7 +10,7 @@ export class UtilStraightSkeletonWavefront {
 	readonly rmappings: number[][];
 	readonly bridges: number[];
 	readonly children: UtilStraightSkeletonWavefront[];
-	protected readonly epsilon: number;
+	readonly epsilon: number;
 
 	constructor(parent: UtilStraightSkeletonWavefront | null, distance: number, epsilon: number) {
 		this.parent = parent;
@@ -423,9 +423,9 @@ export class UtilStraightSkeletonWavefront {
 				const bx = p[index + 2] + distance * nx;
 				const by = p[index + 3] + distance * ny;
 				pr = ((bx - ppx) * pdx + (by - ppy) * pdy) / pdd;
-				if (pr < 0 || 1 < pr) {
-					pr = r;
-				}
+				// The edge in the parent can be extended by a reflex vertex in the child.
+				// In such a case, the inserted vertex is placed at the end of the edge.
+				pr = Math.min(1, Math.max(0, pr));
 			}
 			parent.insert(pindex, pr, this);
 		} else {

@@ -129,22 +129,12 @@ export class UtilStraightSkeletonBufferBuilder {
 		const result = new Set<number>();
 		const indexToLengthToIv = this._ivs.get(wavefront);
 		if (indexToLengthToIv != null) {
-			const normals = wavefront.normals;
-			const normalsLength = normals.length;
 			const vertices = this._vertices;
+			const work: [number, number] = [0, 0];
 			indexToLengthToIv.forEach((lengthToIv, index) => {
-				const pindex = (index - 2 + normalsLength) % normalsLength;
-				const nx = normals[index];
-				const ny = normals[index + 1];
-				const mx = ny;
-				const my = -nx;
-				const pnx = normals[pindex];
-				const pny = normals[pindex + 1];
-				const dnm = mx * pnx + my * pny;
-				const dnn = nx * pnx + ny * pny;
-				const s = 0 < Math.abs(dnm) ? (1 - dnn) / dnm : 0 <= dnn ? -0.5 * dnm : 0;
-				const dx = distance * (nx + s * mx);
-				const dy = distance * (ny + s * my);
+				this.calcShift(wavefront, index, distance, work);
+				const dx = work[0];
+				const dy = work[1];
 				lengthToIv.forEach((iv) => {
 					const iv2 = iv << 1;
 					vertices[iv2] += dx;
@@ -154,6 +144,122 @@ export class UtilStraightSkeletonBufferBuilder {
 			});
 		}
 		return result;
+	}
+
+	protected calcShift(
+		wavefront: UtilStraightSkeletonWavefront,
+		index: number,
+		distance: number,
+		result: [number, number]
+	): void {
+		const sindex = this.findShiftSource(wavefront, index);
+		this.calcShiftAt(wavefront, sindex, distance, result);
+		if (sindex !== index || !this.isStraight(wavefront, index)) {
+			return;
+		}
+
+		// This vertex is in the middle of an edge.
+		// Keep it between the shifted ends of the edge. Otherwise, the edge is flipped.
+		const points = wavefront.points;
+		const normals = wavefront.normals;
+		const pl = points.length;
+		let ia = index;
+		for (let i = 0; i < pl && this.isStraight(wavefront, ia); i += 2) {
+			ia = (ia - 2 + pl) % pl;
+		}
+		let ib = (index + 2) % pl;
+		for (let i = 0; i < pl && this.isStraight(wavefront, ib); i += 2) {
+			ib = (ib + 2) % pl;
+		}
+		const work: [number, number] = [0, 0];
+		this.calcShift(wavefront, ia, distance, work);
+		const ax = points[ia] + work[0];
+		const ay = points[ia + 1] + work[1];
+		this.calcShift(wavefront, ib, distance, work);
+		const bx = points[ib] + work[0];
+		const by = points[ib + 1] + work[1];
+		const mx = normals[index + 1];
+		const my = -normals[index];
+		let x = points[index] + result[0];
+		let y = points[index + 1] + result[1];
+		const ta = (x - ax) * mx + (y - ay) * my;
+		if (ta < 0) {
+			x -= ta * mx;
+			y -= ta * my;
+		}
+		const tb = (bx - x) * mx + (by - y) * my;
+		if (tb < 0) {
+			x += tb * mx;
+			y += tb * my;
+		}
+		result[0] = x - points[index];
+		result[1] = y - points[index + 1];
+	}
+
+	protected calcShiftAt(
+		wavefront: UtilStraightSkeletonWavefront,
+		index: number,
+		distance: number,
+		result: [number, number]
+	): void {
+		const normals = wavefront.normals;
+		const normalsLength = normals.length;
+		const pindex = (index - 2 + normalsLength) % normalsLength;
+		const nx = normals[index];
+		const ny = normals[index + 1];
+		const mx = ny;
+		const my = -nx;
+		const pnx = normals[pindex];
+		const pny = normals[pindex + 1];
+		const dnm = mx * pnx + my * pny;
+		const dnn = nx * pnx + ny * pny;
+		const s = 0 < Math.abs(dnm) ? (1 - dnn) / dnm : 0 <= dnn ? -0.5 * dnm : 0;
+		result[0] = distance * (nx + s * mx);
+		result[1] = distance * (ny + s * my);
+	}
+
+	protected isStraight(wavefront: UtilStraightSkeletonWavefront, index: number): boolean {
+		const normals = wavefront.normals;
+		const pindex = (index - 2 + normals.length) % normals.length;
+		const nx = normals[index];
+		const ny = normals[index + 1];
+		const pnx = normals[pindex];
+		const pny = normals[pindex + 1];
+		return Math.abs(ny * pnx - nx * pny) < wavefront.epsilon && 0 <= nx * pnx + ny * pny;
+	}
+
+	/**
+	 * A vertex inserted at the same position as the previous or next vertex has to move with them.
+	 * Otherwise, the zero-length edge between them is flipped when shifted.
+	 * This method returns the index of the vertex that determines the shifting direction.
+	 */
+	protected findShiftSource(wavefront: UtilStraightSkeletonWavefront, index: number): number {
+		const points = wavefront.points;
+		const pl = points.length;
+		const epsilon2 = wavefront.epsilon * wavefront.epsilon;
+		for (let i = 0; i < pl; i += 2) {
+			if (!this.isStraight(wavefront, index)) {
+				return index;
+			}
+			const pindex = (index - 2 + pl) % pl;
+			const nindex = (index + 2) % pl;
+			const x = points[index];
+			const y = points[index + 1];
+			const dpx = x - points[pindex];
+			const dpy = y - points[pindex + 1];
+			if (dpx * dpx + dpy * dpy < epsilon2) {
+				index = pindex;
+				continue;
+			}
+			const dnx = x - points[nindex];
+			const dny = y - points[nindex + 1];
+			if (dnx * dnx + dny * dny < epsilon2) {
+				index = nindex;
+				continue;
+			}
+			return index;
+		}
+		return index;
 	}
 
 	addWavefrontAll(wavefronts: UtilStraightSkeletonWavefront[], shift: number): this {
