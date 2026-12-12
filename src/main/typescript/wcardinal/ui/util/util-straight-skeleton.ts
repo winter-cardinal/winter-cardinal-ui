@@ -10,7 +10,7 @@ export class UtilStraightSkeletonWavefront {
 	readonly rmappings: number[][];
 	readonly bridges: number[];
 	readonly children: UtilStraightSkeletonWavefront[];
-	protected readonly epsilon: number;
+	readonly epsilon: number;
 
 	constructor(parent: UtilStraightSkeletonWavefront | null, distance: number, epsilon: number) {
 		this.parent = parent;
@@ -406,8 +406,28 @@ export class UtilStraightSkeletonWavefront {
 			const nmx = [pindex + 2];
 			m.splice(index + 2, 0, nmx, nmx);
 
-			// Insert a vertex to parent vertices
-			parent.insert(pindex, r, this);
+			// Insert a vertex to parent vertices.
+			// The inserted vertex is moved from the parent edge by the normal,
+			// so the ratio in the parent is calculated from the position moved back by the normal.
+			const pp = parent.points;
+			const ppl = pp.length;
+			const ppx = pp[pindex];
+			const ppy = pp[pindex + 1];
+			const pnindex = (pindex + 2) % ppl;
+			const pdx = pp[pnindex] - ppx;
+			const pdy = pp[pnindex + 1] - ppy;
+			const pdd = pdx * pdx + pdy * pdy;
+			let pr = r;
+			if (0 < pdd) {
+				const distance = this.distance - parent.distance;
+				const bx = p[index + 2] - distance * nx;
+				const by = p[index + 3] - distance * ny;
+				pr = ((bx - ppx) * pdx + (by - ppy) * pdy) / pdd;
+				// The edge in the parent can be extended by a reflex vertex in the child.
+				// In such a case, the inserted vertex is placed at the end of the edge.
+				pr = Math.min(1, Math.max(0, pr));
+			}
+			parent.insert(pindex, pr, this);
 		} else {
 			const empty = UtilStraightSkeletonWavefront.EMPTY_ARRAY;
 			m.splice(index + 2, 0, empty, empty);
