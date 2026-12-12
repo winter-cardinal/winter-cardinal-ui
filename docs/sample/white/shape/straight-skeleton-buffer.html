@@ -55,8 +55,8 @@
 	<canvas></canvas>
 	<hit-point class="hidden"></hit-point>
 	<script src="../../js/pixi/5.3.12/pixi.min.js"></script>
-	<script src="../../js/wcardinal-ui/0.474.0/wcardinal-ui.min.js"></script>
-	<script src="../../js/wcardinal-ui/0.474.0/wcardinal-ui-theme-white.min.js"></script>
+	<script src="../../js/wcardinal-ui/0.474.1/wcardinal-ui.min.js"></script>
+	<script src="../../js/wcardinal-ui/0.474.1/wcardinal-ui-theme-white.min.js"></script>
 	<script>
 	(() => {
 		"use strict";
@@ -163,7 +163,7 @@
 		const hitPoint = document.querySelector("hit-point");
 		const ctx = canvas.getContext("2d");
 		const points = [0, -100, -100, -50, -50, 0, -100, 50, 0, 100, 100, 50, 50, 0, 21.33299999999993, 180];
-		let buffer = wcardinal.ui.UtilStraightSkeletonBuffer.from(wcardinal.ui.UtilStraightSkeleton.from(points, LEVEL));
+		let buffer = wcardinal.ui.UtilStraightSkeletonBuffer.from(wcardinal.ui.UtilStraightSkeleton.from(points, LEVEL), 1.0);
 		const hitTestResult = {
 			d: 0,
 			points: null,
@@ -218,7 +218,7 @@
 			points[i] = x;
 			points[i + 1] = y;
 			console.log("points", points);
-			buffer = wcardinal.ui.UtilStraightSkeletonBuffer.from(wcardinal.ui.UtilStraightSkeleton.from(points, LEVEL));
+			buffer = wcardinal.ui.UtilStraightSkeletonBuffer.from(wcardinal.ui.UtilStraightSkeleton.from(points, LEVEL), 1.0);
 			render(settings, buffer);
 		};
 		const onPointerMove = (e) => {

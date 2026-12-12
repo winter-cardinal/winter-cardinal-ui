@@ -1,5 +1,5 @@
 /*!
- Winter Cardinal UI v0.474.0
+ Winter Cardinal UI v0.474.1
  Copyright (C) 2019-2026 Toshiba Corporation
  SPDX-License-Identifier: Apache-2.0
 
@@ -14049,9 +14049,6 @@
     var vdot = function (x0, y0, x1, y1) {
         return x0 * x1 + y0 * y1;
     };
-    var vlen = function (x0, y0) {
-        return Math.sqrt(vdot(x0, y0, x0, y0));
-    };
     var vcross = function (x0, y0, x1, y1) {
         return x0 * y1 - y0 * x1;
     };
@@ -14078,6 +14075,12 @@
         a[1] = angle2;
         a[2] = angle3;
         return result;
+    };
+    var pset0 = function (x, y, result) {
+        return pset(x, y, 0, 0, 0, 0, 0, 0, 0, result);
+    };
+    var isTooSmall = function (target, scale) {
+        return target <= scale * Number.EPSILON;
     };
     var pcopy = function (source, result) {
         var c = source.center;
@@ -14255,6 +14258,12 @@
             var d01y = y1 - y0;
             var d12x = x2 - x1;
             var d12y = y2 - y1;
+            var d1 = vdot(d01x, d01y, d01x, d01y);
+            var d2 = vdot(d12x, d12y, d12x, d12y);
+            var dmax = Math.max(d1, d2);
+            if (isTooSmall(d2, dmax)) {
+                return pset0(x1, y1, result);
+            }
             var m1x = x0 + d01x * 0.5;
             var m1y = y0 + d01y * 0.5;
             var m2x = x1 + d12x * 0.5;
@@ -14269,9 +14278,8 @@
                 if (0 <= vdot(d01x, d01y, d12x, d12y) || length <= 2) {
                     var a = 0.01;
                     var s_1 = Math.sin(a);
-                    var l1 = vlen(d01x, d01y);
-                    var l2 = vlen(d12x, d12y);
-                    return pset(x1, y1, 0, 0, d12x / s_1, d12y / s_1, (-a * l1) / l2, 0, a, result);
+                    var t = Math.sqrt(d1 / d2);
+                    return pset(x1, y1, 0, 0, d12x / s_1, d12y / s_1, -a * t, 0, a, result);
                 }
                 else {
                     det = threshold;
@@ -14332,8 +14340,14 @@
                 var s = Math.sin(a_1);
                 return pset(x1, y1, 0, 0, d12x / s, d12y / s, -a_1, 0, a_1, result);
             }
-            var l0 = vlen(d10x, d10y);
-            var l2 = vlen(d12x, d12y);
+            var d0 = vdot(d10x, d10y, d10x, d10y);
+            var d2 = vdot(d12x, d12y, d12x, d12y);
+            var dmax = Math.max(d0, d2);
+            if (isTooSmall(d0, dmax) || isTooSmall(d2, dmax)) {
+                return pset0(x1, y1, result);
+            }
+            var l0 = Math.sqrt(d0);
+            var l2 = Math.sqrt(d2);
             var cos = vdot(d10x, d10y, d12x, d12y) / (l0 * l2);
             var amax = Math.acos(cos);
             var acurrent = amax * 0.5;
@@ -55495,8 +55509,28 @@
                 // Insert a mapping
                 var nmx = [pindex + 2];
                 m.splice(index + 2, 0, nmx, nmx);
-                // Insert a vertex to parent vertices
-                parent.insert(pindex, r, this);
+                // Insert a vertex to parent vertices.
+                // The inserted vertex is moved from the parent edge by the normal,
+                // so the ratio in the parent is calculated from the position moved back by the normal.
+                var pp = parent.points;
+                var ppl = pp.length;
+                var ppx = pp[pindex];
+                var ppy = pp[pindex + 1];
+                var pnindex = (pindex + 2) % ppl;
+                var pdx = pp[pnindex] - ppx;
+                var pdy = pp[pnindex + 1] - ppy;
+                var pdd = pdx * pdx + pdy * pdy;
+                var pr = r;
+                if (0 < pdd) {
+                    var distance = this.distance - parent.distance;
+                    var bx = p[index + 2] - distance * nx;
+                    var by = p[index + 3] - distance * ny;
+                    pr = ((bx - ppx) * pdx + (by - ppy) * pdy) / pdd;
+                    // The edge in the parent can be extended by a reflex vertex in the child.
+                    // In such a case, the inserted vertex is placed at the end of the edge.
+                    pr = Math.min(1, Math.max(0, pr));
+                }
+                parent.insert(pindex, pr, this);
             }
             else {
                 var empty = UtilStraightSkeletonWavefront.EMPTY_ARRAY;
@@ -55873,25 +55907,18 @@
             }
         };
         UtilStraightSkeletonBufferBuilder.prototype.shift = function (wavefront, distance) {
+            var _this = this;
             var result = new Set();
             var indexToLengthToIv = this._ivs.get(wavefront);
             if (indexToLengthToIv != null) {
-                var normals_1 = wavefront.normals;
-                var normalsLength_1 = normals_1.length;
                 var vertices_1 = this._vertices;
+                var shift_1 = [0, 0];
+                var work_1 = [0, 0];
+                var edges_1 = this.calcEdges(wavefront);
                 indexToLengthToIv.forEach(function (lengthToIv, index) {
-                    var pindex = (index - 2 + normalsLength_1) % normalsLength_1;
-                    var nx = normals_1[index];
-                    var ny = normals_1[index + 1];
-                    var mx = ny;
-                    var my = -nx;
-                    var pnx = normals_1[pindex];
-                    var pny = normals_1[pindex + 1];
-                    var dnm = mx * pnx + my * pny;
-                    var dnn = nx * pnx + ny * pny;
-                    var s = 0 < Math.abs(dnm) ? (1 - dnn) / dnm : 0 <= dnn ? -0.5 * dnm : 0;
-                    var dx = distance * (nx + s * mx);
-                    var dy = distance * (ny + s * my);
+                    _this.calcShift(wavefront, index, distance, edges_1, work_1, shift_1);
+                    var dx = shift_1[0];
+                    var dy = shift_1[1];
                     lengthToIv.forEach(function (iv) {
                         var iv2 = iv << 1;
                         vertices_1[iv2] += dx;
@@ -55901,6 +55928,148 @@
                 });
             }
             return result;
+        };
+        /**
+         * Calculates, for each vertex in the middle of an edge, the indices of the vertices at the ends of the edge.
+         * `starts` and `ends` hold -1 for the other vertices.
+         * Both are empty when all the vertices are in the middle of edges.
+         */
+        UtilStraightSkeletonBufferBuilder.prototype.calcEdges = function (wavefront) {
+            var pl = wavefront.points.length;
+            var starts = new Array(pl).fill(-1);
+            var ends = new Array(pl).fill(-1);
+            var corner = -1;
+            for (var i = 0; i < pl; i += 2) {
+                if (!this.isStraight(wavefront, i)) {
+                    corner = i;
+                    break;
+                }
+            }
+            if (corner < 0) {
+                return { starts: [], ends: [] };
+            }
+            var last = corner;
+            for (var k = 2; k < pl; k += 2) {
+                var i = (corner + k) % pl;
+                if (this.isStraight(wavefront, i)) {
+                    starts[i] = last;
+                }
+                else {
+                    last = i;
+                }
+            }
+            last = corner;
+            for (var k = 2; k < pl; k += 2) {
+                var i = (corner - k + pl) % pl;
+                if (this.isStraight(wavefront, i)) {
+                    ends[i] = last;
+                }
+                else {
+                    last = i;
+                }
+            }
+            return { starts: starts, ends: ends };
+        };
+        UtilStraightSkeletonBufferBuilder.prototype.calcShift = function (wavefront, index, distance, edges, work, result) {
+            var sindex = this.findShiftSource(wavefront, index);
+            this.calcShiftAt(wavefront, sindex, distance, result);
+            if (sindex !== index) {
+                return;
+            }
+            var ia = edges.starts[index];
+            var ib = edges.ends[index];
+            if (ia == null || ia < 0 || ib == null || ib < 0) {
+                return;
+            }
+            // This vertex is in the middle of an edge.
+            // Keep it between the shifted ends of the edge. Otherwise, the edge is flipped.
+            var points = wavefront.points;
+            var normals = wavefront.normals;
+            this.calcShiftAt(wavefront, ia, distance, work);
+            var ax = points[ia] + work[0];
+            var ay = points[ia + 1] + work[1];
+            this.calcShiftAt(wavefront, ib, distance, work);
+            var bx = points[ib] + work[0];
+            var by = points[ib + 1] + work[1];
+            var mx = normals[index + 1];
+            var my = -normals[index];
+            var x = points[index] + result[0];
+            var y = points[index + 1] + result[1];
+            var ta = (x - ax) * mx + (y - ay) * my;
+            if (ta < 0) {
+                x -= ta * mx;
+                y -= ta * my;
+            }
+            var tb = (bx - x) * mx + (by - y) * my;
+            if (tb < 0) {
+                x += tb * mx;
+                y += tb * my;
+            }
+            result[0] = x - points[index];
+            result[1] = y - points[index + 1];
+        };
+        UtilStraightSkeletonBufferBuilder.prototype.calcShiftAt = function (wavefront, index, distance, result) {
+            var normals = wavefront.normals;
+            var normalsLength = normals.length;
+            var pindex = (index - 2 + normalsLength) % normalsLength;
+            var nx = normals[index];
+            var ny = normals[index + 1];
+            var mx = ny;
+            var my = -nx;
+            var pnx = normals[pindex];
+            var pny = normals[pindex + 1];
+            var dnm = mx * pnx + my * pny;
+            var dnn = nx * pnx + ny * pny;
+            var s = 0 < Math.abs(dnm) ? (1 - dnn) / dnm : 0 <= dnn ? -0.5 * dnm : 0;
+            result[0] = distance * (nx + s * mx);
+            result[1] = distance * (ny + s * my);
+        };
+        /**
+         * Returns true if the edges before and after the vertex are parallel and in the same direction.
+         * `wavefront.epsilon` is compared with the sine of the angle between the normals here,
+         * while it is compared with a length in the other methods.
+         */
+        UtilStraightSkeletonBufferBuilder.prototype.isStraight = function (wavefront, index) {
+            var normals = wavefront.normals;
+            var pindex = (index - 2 + normals.length) % normals.length;
+            var nx = normals[index];
+            var ny = normals[index + 1];
+            var pnx = normals[pindex];
+            var pny = normals[pindex + 1];
+            return Math.abs(ny * pnx - nx * pny) < wavefront.epsilon && 0 <= nx * pnx + ny * pny;
+        };
+        /**
+         * A vertex inserted at the same position as the previous or next vertex has to move with them.
+         * Otherwise, the zero-length edge between them is flipped when shifted.
+         * This method returns the index of the vertex that determines the shifting direction.
+         */
+        UtilStraightSkeletonBufferBuilder.prototype.findShiftSource = function (wavefront, index) {
+            var points = wavefront.points;
+            var pl = points.length;
+            var epsilon2 = wavefront.epsilon * wavefront.epsilon;
+            for (var i = 0; i < pl; i += 2) {
+                if (!this.isStraight(wavefront, index)) {
+                    return index;
+                }
+                var pindex = (index - 2 + pl) % pl;
+                var nindex = (index + 2) % pl;
+                var x = points[index];
+                var y = points[index + 1];
+                var dpx = x - points[pindex];
+                var dpy = y - points[pindex + 1];
+                if (dpx * dpx + dpy * dpy < epsilon2) {
+                    index = pindex;
+                    continue;
+                }
+                var dnx = x - points[nindex];
+                var dny = y - points[nindex + 1];
+                if (dnx * dnx + dny * dny < epsilon2) {
+                    index = nindex;
+                    continue;
+                }
+                return index;
+            }
+            return index;
         };
         UtilStraightSkeletonBufferBuilder.prototype.addWavefrontAll = function (wavefronts, shift) {
             var wavefrontsLength = wavefronts.length;
