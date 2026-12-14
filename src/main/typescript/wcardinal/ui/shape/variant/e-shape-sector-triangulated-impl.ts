@@ -242,32 +242,35 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 
 		// If the half central angle is almost PI, the gap between the straight sides is invisible.
 		// So the sector is the whole ellipse without the straight sides.
-		const isFull = Math.PI - ca <= 1e-4;
-		const ea = isFull ? Math.PI : toSectorAngleEccentric(ax, ay, ca);
-		const sea = isFull ? 0 : Math.sin(ea);
-		const cea = isFull ? -1 : Math.cos(ea);
-		const bx = ax * sea;
-		const by = ay * cea;
-		const bz = bx * bx + by * by;
-		if (!isFull && (bx <= 0 || bz <= 0)) {
-			this.updateEmpty(ax, ay, nv, ni);
+		if (Math.abs(Math.PI - ca) <= 1e-4) {
+			this.updateFull(ax, ay, n, Math.sign(sx), Math.sign(sy), ssa || !ssb, nv, ni);
 			return;
 		}
 
-		// The sine and cosine of the geometric half central angle
-		const oa = Math.sqrt(bz);
-		const st = bx / oa;
-		const ct = by / oa;
+		const ea = toSectorAngleEccentric(ax, ay, ca);
+		const sea = Math.sin(ea);
+		const cea = Math.cos(ea);
+		const bx = ax * sea;
+		const by = ay * cea;
 
 		// The bounding box. It is wider than the end points if the arc is beyond the horizontal diameter,
 		// and it is lower than the apex if the end points are below the apex.
 		const ex = Math.PI * 0.5 <= ea ? ax : bx;
+		if (ex <= 0) {
+			this.updateEmpty(ax, ay, nv, ni);
+			return;
+		}
 		const ey = 0 < by ? 0 : -by;
 		const boundary = this._boundary;
 		boundary[0] = -ex;
 		boundary[1] = -ay;
 		boundary[2] = +ex;
 		boundary[3] = ey;
+
+		// The sine and cosine of the geometric half central angle
+		const oa = Math.sqrt(bx * bx + by * by);
+		const st = bx / oa;
+		const ct = by / oa;
 
 		// The factors of the UVs and the signs of the flipping
 		const fx = 1 / ex;
@@ -276,29 +279,12 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 		const gy = Math.sign(sy);
 		this._uvOffsetY = ay * fy;
 
-		if (!isFull && !ssa && ssb) {
+		if (!ssa && ssb) {
 			this.updateBottom(ax, ay, n, ea, sea, cea, bx, by, st, ct, fx, fy, gx, gy, nv, ni);
+		} else if (ssa && !ssb) {
+			this.updateArc(ax, ay, n, ea, sea, cea, oa, st, ct, fx, fy, gx, gy, nv, ni);
 		} else {
-			this.updateArc(
-				ax,
-				ay,
-				n,
-				ea,
-				sea,
-				cea,
-				isFull,
-				oa,
-				st,
-				ct,
-				fx,
-				fy,
-				gx,
-				gy,
-				isFull || ssa,
-				!isFull && ssb,
-				nv,
-				ni
-			);
+			this.updateAll(ax, ay, n, ea, sea, cea, oa, st, ct, fx, fy, gx, gy, nv, ni);
 		}
 	}
 
@@ -314,6 +300,64 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 		this.pad(0, 0, nv, ni, 0);
 	}
 
+	/**
+	 * Fills the whole ellipse, which has no straight sides.
+	 * Q on the axis gives the exact ellipse with the strip only.
+	 *
+	 * If isStroked is false, that is, only the straight sides are stroked, there is nothing to stroke.
+	 * So the clippings are zero, which gives the filled ellipse with a hard edge without the stroke
+	 * as the arc of the other sectors in the same case.
+	 */
+	protected updateFull(
+		w: number,
+		h: number,
+		n: number,
+		gx: number,
+		gy: number,
+		isStroked: boolean,
+		nv: number,
+		ni: number
+	): void {
+		const m = 2 * n + 1;
+		this.computeArcPoints(w, h, n, Math.PI, 0, -1);
+		this.computeArcNormals(w, h, n);
+		const dmax = this.computeMedialPoints(w, h, n, 0, -1, false);
+		if (dmax <= 0) {
+			this.updateEmpty(w, h, nv, ni);
+			return;
+		}
+
+		const boundary = this._boundary;
+		boundary[0] = -w;
+		boundary[1] = -h;
+		boundary[2] = +w;
+		boundary[3] = +h;
+
+		const fd = 1 / dmax;
+		const fs = (EShapeSectorTriangulatedImpl.SCALE - 1) * dmax;
+		this.computeRimPoints(n, fs, 0, -1, false);
+
+		const fx = 1 / w;
+		const fy = 0.5 / h;
+		this._uvOffsetY = 0.5;
+		this.writeStrip(m, fd, fx, fy, gx, gy);
+		const iv = 4 * (m - 1);
+		if (!isStroked) {
+			for (let i = 0; i < iv; ++i) {
+				this._clippings[i] = 0;
+			}
+		}
+		this.pad(iv, 6 * (m - 1), nv, ni, fd);
+	}
+
+	/**
+	 * Fills the sector whose stroke is only at the arc.
+	 *
+	 * - capped: the polygons are added at the bottom to cover the sector with the hard straight sides
+	 * - chained: Q is on the medial axis. Otherwise, Q is on the axis x = 0 (w <= h) or y = 0 (h < w)
+	 *
+	 * For a circle and a semi-ellipse, Q on the axis gives the exact sector.
+	 */
 	protected updateArc(
 		w: number,
 		h: number,
@@ -321,7 +365,6 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 		ea: number,
 		sea: number,
 		cea: number,
-		isFull: boolean,
 		oa: number,
 		st: number,
 		ct: number,
@@ -329,25 +372,16 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 		fy: number,
 		gx: number,
 		gy: number,
-		ssa: boolean,
-		ssb: boolean,
 		nv: number,
 		ni: number
 	): void {
 		const m = 2 * n + 1;
-
-		// sided: the straight sides are the outline, which has the stroke and the anti-aliasing
-		// capped: the polygons are added at the bottom to cover the sector with the hard straight sides
-		// chained: Q is on the medial axis. Otherwise, Q is on the axis x = 0 (w <= h) or y = 0 (h < w)
-		// For a circle, a semi-ellipse and a whole ellipse, Q on the axis gives the exact sector.
-		const sided = !ssa || ssb;
-		const isExact = Math.abs(w - h) <= 1e-9 * w || Math.PI * 0.5 === ea || isFull;
-		const capped = !sided && !isExact;
-		const chained = sided || capped;
+		const isExact = Math.abs(w - h) <= 1e-9 * w || Math.PI * 0.5 === ea;
+		const capped = !isExact;
 
 		this.computeArcPoints(w, h, n, ea, sea, cea);
 		this.computeArcNormals(w, h, n);
-		let dmax = this.computeMedialPoints(w, h, n, st, ct, chained);
+		let dmax = this.computeMedialPoints(w, h, n, st, ct, capped);
 		let dapex = 0;
 		if (capped) {
 			// The distance field of the arc must cover O, which is the farthest point from the arc,
@@ -363,7 +397,7 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 
 		const fd = 1 / dmax;
 		const fs = (EShapeSectorTriangulatedImpl.SCALE - 1) * dmax;
-		this.computeRimPoints(n, fs, st, ct, sided);
+		this.computeRimPoints(n, fs, st, ct, false);
 
 		// Strip: 4 * (m - 1) vertices and 2 * 3 * (m - 1) indices
 		this.writeStrip(m, fd, fx, fy, gx, gy);
@@ -371,34 +405,78 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 		let ii = 6 * (m - 1);
 
 		// Polygons at the bottom: left (sign = -1) and right (sign = +1)
-		if (sided) {
-			for (let sign = -1; sign <= 1; sign += 2) {
-				const count = this.writeSidePolygon(
-					iv,
-					ii,
-					sign,
-					n,
-					w,
-					oa,
-					st,
-					ct,
-					fs,
-					fd,
-					fx,
-					fy,
-					gx,
-					gy
-				);
-				iv += count;
-				ii += 3 * (count - 2);
-			}
-		} else if (capped) {
+		if (capped) {
 			const co = Math.max(0, 1 - dapex * fd);
 			for (let sign = -1; sign <= 1; sign += 2) {
 				const count = this.writeCapPolygon(iv, ii, sign, n, w, co, fd, fx, fy, gx, gy);
 				iv += count;
 				ii += 3 * (count - 2);
 			}
+		}
+
+		this.pad(iv, ii, nv, ni, fd);
+	}
+
+	/**
+	 * Fills the sector whose straight sides are the outline, which has the stroke and the anti-aliasing.
+	 * Q is on the medial axis.
+	 */
+	protected updateAll(
+		w: number,
+		h: number,
+		n: number,
+		ea: number,
+		sea: number,
+		cea: number,
+		oa: number,
+		st: number,
+		ct: number,
+		fx: number,
+		fy: number,
+		gx: number,
+		gy: number,
+		nv: number,
+		ni: number
+	): void {
+		const m = 2 * n + 1;
+
+		this.computeArcPoints(w, h, n, ea, sea, cea);
+		this.computeArcNormals(w, h, n);
+		const dmax = this.computeMedialPoints(w, h, n, st, ct, true);
+		if (dmax <= 0) {
+			this.updateEmpty(w, h, nv, ni);
+			return;
+		}
+
+		const fd = 1 / dmax;
+		const fs = (EShapeSectorTriangulatedImpl.SCALE - 1) * dmax;
+		this.computeRimPoints(n, fs, st, ct, true);
+
+		// Strip: 4 * (m - 1) vertices and 2 * 3 * (m - 1) indices
+		this.writeStrip(m, fd, fx, fy, gx, gy);
+		let iv = 4 * (m - 1);
+		let ii = 6 * (m - 1);
+
+		// Polygons at the bottom: left (sign = -1) and right (sign = +1)
+		for (let sign = -1; sign <= 1; sign += 2) {
+			const count = this.writeSidePolygon(
+				iv,
+				ii,
+				sign,
+				n,
+				w,
+				oa,
+				st,
+				ct,
+				fs,
+				fd,
+				fx,
+				fy,
+				gx,
+				gy
+			);
+			iv += count;
+			ii += 3 * (count - 2);
 		}
 
 		this.pad(iv, ii, nv, ni, fd);
