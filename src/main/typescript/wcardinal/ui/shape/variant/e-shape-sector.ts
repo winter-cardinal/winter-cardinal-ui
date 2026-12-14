@@ -39,7 +39,7 @@ export class EShapeSector extends EShapePrimitive {
 	}
 
 	/**
-	 * The central angle of the sector. Must be in [0, PI].
+	 * The central angle of the sector. Must be in [0, 2 * PI].
 	 */
 	get angle(): number {
 		return this._angle;

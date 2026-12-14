@@ -11,6 +11,8 @@ import { toSectorAngleEccentric } from "./to-sector-angle-eccentric";
 
 /**
  * Tests whether the point is in the sector shrunk by `sa` at the arc and by `ss` at the straight sides.
+ * If the sector is wider than the semi-ellipse, the sector is the union of the half planes of the straight sides
+ * and the straight sides are miter joined at the apex. Otherwise, it is the intersection of them.
  *
  * @param st - The sine of the half central angle
  * @param ct - The cosine of the half central angle
@@ -36,14 +38,20 @@ const isInSector = (
 		return false;
 	}
 	const ay1 = st * y;
-	return -ct * x + ay1 <= -ss && ct * x + ay1 <= -ss;
+	const left = -ct * x + ay1 <= -ss;
+	const right = ct * x + ay1 <= -ss;
+	return ct < 0 ? left || right : left && right;
 };
 
+/**
+ * Tests the fill, which is relative to the bounding box [-bx, +bx] x [-ay, +by] of the sector.
+ */
 const hitTestSectorFill = (
 	shape: EShape,
 	x: number,
 	y: number,
 	bx: number,
+	ay: number,
 	by: number
 ): boolean => {
 	const fill = shape.fill;
@@ -53,14 +61,14 @@ const hitTestSectorFill = (
 			return true;
 		}
 
-		// The fill is relative to the bounding box [-bx, +bx] x [-by, 0] of the sector.
+		const height = ay + by;
 		switch (fill.direction) {
 			case EShapeFillDirection.TOP:
-				return y + by <= percent * by;
+				return y + ay <= percent * height;
 			case EShapeFillDirection.RIGHT:
 				return (1 - percent) * (2 * bx) <= x + bx;
 			case EShapeFillDirection.BOTTOM:
-				return (1 - percent) * by <= y + by;
+				return (1 - percent) * height <= y + ay;
 			case EShapeFillDirection.LEFT:
 				return x + bx <= percent * (2 * bx);
 		}
@@ -82,23 +90,26 @@ export const hitTestSector = (
 		return false;
 	}
 
+	// The sector is the whole ellipse without the straight sides if the half central angle is almost PI.
+	const isFull = Math.PI - ca <= 1e-4;
 	const ea = toSectorAngleEccentric(ax, ay, ca);
-	const bx = ax * Math.sin(ea);
-	const st = Math.sin(ca);
-	const ct = Math.cos(ca);
+	const bx = Math.PI * 0.5 <= ea ? ax : ax * Math.sin(ea);
+	const by = Math.max(0, -ay * Math.cos(ea));
+	const st = isFull ? 0 : Math.sin(ca);
+	const ct = isFull ? -1 : Math.cos(ca);
 	const fill = shape.fill;
 	const strokeSide = shape.stroke.side;
 	const strokeSideArc = (strokeSide & EShapeStrokeSide.NOT_BOTTOM) !== 0;
 	const strokeSideBottom = (strokeSide & EShapeStrokeSide.BOTTOM) !== 0;
 	const strokeWidth = strokeSideArc || strokeSideBottom ? sw : 0;
 	if ((fill.enable || 0 < strokeWidth) && isInSector(x, y, ax, ay, st, ct, 0, 0)) {
-		if (fill.enable && hitTestSectorFill(shape, x, y, bx, ay)) {
+		if (fill.enable && hitTestSectorFill(shape, x, y, bx, ay, by)) {
 			return true;
 		}
 		if (0 < strokeWidth) {
 			const s = strokeWidth * ss;
-			const arc = strokeSideArc ? s : 0;
-			const sides = strokeSideBottom ? s : 0;
+			const arc = strokeSideArc || isFull ? s : 0;
+			const sides = strokeSideBottom && !isFull ? s : 0;
 			if (!isInSector(x, y, ax, ay, st, ct, arc, sides)) {
 				return true;
 			}

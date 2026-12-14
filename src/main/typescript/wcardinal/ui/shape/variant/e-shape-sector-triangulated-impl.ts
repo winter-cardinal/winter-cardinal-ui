@@ -18,13 +18,18 @@ import { toSectorAngleEccentric } from "./to-sector-angle-eccentric";
  * ## Points
  *
  * - O: the apex of the sector, the origin
- * - A, B: the end points of the arc, (-w sin(ea), -h cos(ea)) and (+w sin(ea), -h cos(ea))
+ * - A, B: the end points of the arc, (-w sin(ea), -h cos(ea)) and (+w sin(ea), -h cos(ea)),
+ *   where the eccentric angle ea is in (0, PI]. A and B are below O if ea is greater than PI / 2
+ *   and the sector is a reflex polygon at O.
  * - C: the point where the area of the sector becomes zero when the sector shrinks, (0, -h / (1 + sin(ca)))
  * - P[k]: the points on the arc, k in [0, 2N] (P[0] = A, P[N] is the top, P[2N] = B)
  * - Q[k]: the points on the medial axis of the sector, which are on the normal of the arc at P[k]
- *   and equidistant from the arc and the straight sides (Q[0] = A, Q[N] = C, Q[2N] = B)
+ *   and equidistant from the arc and the straight sides (Q[0] = A, Q[N] = C, Q[2N] = B).
+ *   The distance to a straight side is the one to O if the foot of the perpendicular is beyond O.
  * - R[k]: the points P[k] shifted outward for the anti-aliasing
  * - O': the point O shifted outward for the anti-aliasing
+ *
+ * If the half central angle is almost PI, the sector is the whole ellipse. It has no straight sides.
  *
  * ## Stroke sides
  *
@@ -68,6 +73,10 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 	/** R: the points on the arc shifted outward */
 	protected static readonly WORK_RIM_X: number[] = [];
 	protected static readonly WORK_RIM_Y: number[] = [];
+	/** The vertices of the polygon at the bottom and the remaining vertices when clipping the ears */
+	protected static readonly WORK_POLY_X: number[] = [];
+	protected static readonly WORK_POLY_Y: number[] = [];
+	protected static readonly WORK_POLY_L: number[] = [];
 
 	protected _id: number;
 	protected _parent: EShape;
@@ -80,6 +89,7 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 	protected _angle: number;
 	protected _sizeX: number;
 	protected _sizeY: number;
+	protected _uvOffsetY: number;
 	protected _vertices: number[];
 	protected _nvertices: number;
 	protected _distances: number[];
@@ -102,6 +112,7 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 		this._angle = 0;
 		this._sizeX = 0;
 		this._sizeY = 0;
+		this._uvOffsetY = 0;
 		this._vertices = [];
 		this._nvertices = 0;
 		this._distances = [];
@@ -228,13 +239,17 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 			return;
 		}
 		const ca = toSectorAngleCentric(angle);
-		const ea = toSectorAngleEccentric(ax, ay, ca);
-		const sea = Math.sin(ea);
-		const cea = Math.cos(ea);
+
+		// If the half central angle is almost PI, the gap between the straight sides is invisible.
+		// So the sector is the whole ellipse without the straight sides.
+		const isFull = Math.PI - ca <= 1e-4;
+		const ea = isFull ? Math.PI : toSectorAngleEccentric(ax, ay, ca);
+		const sea = isFull ? 0 : Math.sin(ea);
+		const cea = isFull ? -1 : Math.cos(ea);
 		const bx = ax * sea;
 		const by = ay * cea;
 		const bz = bx * bx + by * by;
-		if (bx <= 0 || bz <= 0) {
+		if (!isFull && (bx <= 0 || bz <= 0)) {
 			this.updateEmpty(ax, ay, nv, ni);
 			return;
 		}
@@ -244,13 +259,24 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 		const st = bx / oa;
 		const ct = by / oa;
 
+		// The bounding box. It is wider than the end points if the arc is beyond the horizontal diameter,
+		// and it is lower than the apex if the end points are below the apex.
+		const ex = Math.PI * 0.5 <= ea ? ax : bx;
+		const ey = 0 < by ? 0 : -by;
+		const boundary = this._boundary;
+		boundary[0] = -ex;
+		boundary[1] = -ay;
+		boundary[2] = +ex;
+		boundary[3] = ey;
+
 		// The factors of the UVs and the signs of the flipping
-		const fx = 1 / bx;
-		const fy = 1 / ay;
+		const fx = 1 / ex;
+		const fy = 1 / (ay + ey);
 		const gx = Math.sign(sx);
 		const gy = Math.sign(sy);
+		this._uvOffsetY = ay * fy;
 
-		if (!ssa && ssb) {
+		if (!isFull && !ssa && ssb) {
 			this.updateBottom(ax, ay, n, ea, sea, cea, bx, by, st, ct, fx, fy, gx, gy, nv, ni);
 		} else {
 			this.updateArc(
@@ -260,7 +286,7 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 				ea,
 				sea,
 				cea,
-				bx,
+				isFull,
 				oa,
 				st,
 				ct,
@@ -268,8 +294,8 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 				fy,
 				gx,
 				gy,
-				ssa,
-				ssb,
+				isFull || ssa,
+				!isFull && ssb,
 				nv,
 				ni
 			);
@@ -295,7 +321,7 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 		ea: number,
 		sea: number,
 		cea: number,
-		bx: number,
+		isFull: boolean,
 		oa: number,
 		st: number,
 		ct: number,
@@ -313,30 +339,27 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 		// sided: the straight sides are the outline, which has the stroke and the anti-aliasing
 		// capped: the polygons are added at the bottom to cover the sector with the hard straight sides
 		// chained: Q is on the medial axis. Otherwise, Q is on the axis x = 0 (w <= h) or y = 0 (h < w)
-		// For a circle and a semi-ellipse, Q on the axis gives the exact sector.
+		// For a circle, a semi-ellipse and a whole ellipse, Q on the axis gives the exact sector.
 		const sided = !ssa || ssb;
-		const isExact = Math.abs(w - h) <= 1e-9 * w || Math.PI * 0.5 <= ea;
+		const isExact = Math.abs(w - h) <= 1e-9 * w || Math.PI * 0.5 === ea || isFull;
 		const capped = !sided && !isExact;
 		const chained = sided || capped;
 
 		this.computeArcPoints(w, h, n, ea, sea, cea);
 		this.computeArcNormals(w, h, n);
 		let dmax = this.computeMedialPoints(w, h, n, st, ct, chained);
+		let dapex = 0;
 		if (capped) {
 			// The distance field of the arc must cover O, which is the farthest point from the arc,
 			// because the clipping in the polygons at the bottom is interpolated from the arc to O.
-			dmax = Math.max(dmax, h <= w ? h : oa);
+			// The nearest point on the arc from O is the end point only if the arc is shorter than the semi-ellipse.
+			dapex = h <= w ? h : Math.PI * 0.5 <= ea ? w : oa;
+			dmax = Math.max(dmax, dapex);
 		}
 		if (dmax <= 0) {
 			this.updateEmpty(w, h, nv, ni);
 			return;
 		}
-
-		const boundary = this._boundary;
-		boundary[0] = -bx;
-		boundary[1] = -h;
-		boundary[2] = +bx;
-		boundary[3] = 0;
 
 		const fd = 1 / dmax;
 		const fs = (EShapeSectorTriangulatedImpl.SCALE - 1) * dmax;
@@ -370,7 +393,7 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 				ii += 3 * (count - 2);
 			}
 		} else if (capped) {
-			const co = Math.max(0, 1 - (w >= h ? h : oa) * fd);
+			const co = Math.max(0, 1 - dapex * fd);
 			for (let sign = -1; sign <= 1; sign += 2) {
 				const count = this.writeCapPolygon(iv, ii, sign, n, w, co, fd, fx, fy, gx, gy);
 				iv += count;
@@ -469,7 +492,8 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 	 *
 	 * If chained is true, Q is the point on the medial axis, that is, the point on the normal
 	 * whose distance to the arc is equal to the distance to the straight sides.
-	 * The distance delta is obtained from delta = -(n . P) - delta (n . normal) for the outward unit normals n of the sides.
+	 * The distance delta is obtained from delta = -(n . P) - delta (n . normal) for the outward unit normals n of the sides,
+	 * or from |P + delta * normal| = delta where the nearest point of the side is the apex.
 	 * The clamps keep Q on the same side of the axis x = 0 as P and before the center of curvature,
 	 * otherwise adjacent normals cross each other, which happens for tall ellipses.
 	 *
@@ -505,14 +529,27 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 			if (chained) {
 				const da = 1 + -ct * nnx + st * nny;
 				if (1e-9 < da) {
-					delta = Math.min(delta, (ct * x - st * y) / da);
+					let dline = (ct * x - st * y) / da;
+					// If the foot of the perpendicular from Q to the straight side is beyond the apex O,
+					// the nearest point of the straight side is O, which happens if the sector is wider than the semi-ellipse.
+					// Then the distance from Q to O is equal to the one to the arc: |P + delta * normal| = delta.
+					const dot = x * nnx + y * nny;
+					if (ct < 0 && dot < 0 && -st * (x + dline * nnx) - ct * (y + dline * nny) < 0) {
+						dline = -(x * x + y * y) / (2 * dot);
+					}
+					delta = Math.min(delta, dline);
 				}
+				// The straight side on the opposite side is not the nearest if the sector is wider than the semi-ellipse.
 				const db = 1 + ct * nnx + st * nny;
-				if (1e-9 < db) {
+				if (0 <= ct && 1e-9 < db) {
 					delta = Math.min(delta, (-ct * x - st * y) / db);
 				}
 				if (k !== n && 1e-12 < Math.abs(nnx)) {
 					delta = Math.min(delta, -x / nnx);
+				}
+				// The arc has the same distance from the major axis of a wide ellipse, which is the medial axis of the arc.
+				if (h < w && 1e-12 < Math.abs(nny) && y * nny < 0) {
+					delta = Math.min(delta, -y / nny);
 				}
 				delta = Math.max(0, Math.min(delta, (speed * speed * speed) / (w * h)));
 			}
@@ -688,116 +725,151 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 		const rx = EShapeSectorTriangulatedImpl.WORK_RIM_X;
 		const ry = EShapeSectorTriangulatedImpl.WORK_RIM_Y;
 		const l0 = oa + EShapeSectorTriangulatedImpl.WORK_ARC_L[m - 1];
-		const nx = sign * ct;
-		const ly = sign * ct;
+		const px = EShapeSectorTriangulatedImpl.WORK_POLY_X;
+		const py = EShapeSectorTriangulatedImpl.WORK_POLY_Y;
 		const eps = 1e-9 * w;
 		const end = sign < 0 ? 0 : m - 1;
 
+		// O' must be above the end point. Otherwise, the outline of the polygon is reversed,
+		// which happens if the sector is almost the whole ellipse.
+		const yo = Math.min(fs / st, ct < 0 ? -oa * ct : Infinity);
+
+		const put = (pos: number, x: number, y: number, floor: number): void => {
+			this.writeSideVertex(iv + pos, x, y, floor, sign, st, ct, l0, fd, fx, fy, gx, gy);
+			px[pos] = x;
+			py[pos] = y;
+		};
+
 		let count = 0;
-		this.writeSideVertex(
-			iv + count++,
-			0,
-			fs / st,
-			-Infinity,
-			nx,
-			st,
-			l0,
-			-st,
-			ly,
-			fd,
-			fx,
-			fy,
-			gx,
-			gy
-		);
-		this.writeSideVertex(
-			iv + count++,
-			rx[end],
-			ry[end],
-			-Infinity,
-			nx,
-			st,
-			l0,
-			-st,
-			ly,
-			fd,
-			fx,
-			fy,
-			gx,
-			gy
-		);
+		put(count++, 0, yo, -Infinity);
+		put(count++, rx[end], ry[end], -Infinity);
+
+		// T: where Q is clamped, the clipping of the side reaches the floor at T on the axis before Q.
+		// Without T, the clipping on the axis is not linear and a dent appears at O.
+		let tail = -1;
+
+		// If the sector is wider than the semi-ellipse, the chain of Q goes along the major axis of a wide ellipse
+		// to the center of curvature and comes back. Only the first and the last points on the major axis are used,
+		// and the polygon is not a star-shaped polygon from O' any more.
+		let isSkipped = false;
 		for (let j = 0; j <= n; ++j) {
 			const k = sign < 0 ? j : m - 1 - j;
-			const floor = 1 - qd[k] * fd;
 			const isOnAxis = Math.abs(qx[k]) <= eps;
 
-			// Where Q is clamped, the clipping of the side reaches the floor at T on the axis before Q.
-			// Without T, the clipping on the axis is not linear and a dent appears at O.
-			const ty = -qd[k] / st;
+			// The clipping on the axis above O is determined by the distance from O
+			// if the sector is wider than the semi-ellipse.
+			const ty = ct < 0 ? -qd[k] : -qd[k] / st;
 			if (isOnAxis && qy[k] < ty - eps) {
-				this.writeSideVertex(
-					iv + count++,
-					0,
-					ty,
-					floor,
-					nx,
-					st,
-					l0,
-					-st,
-					ly,
-					fd,
-					fx,
-					fy,
-					gx,
-					gy
-				);
-				this.writeFan(ii, iv, count);
-				this.writeSideVertex(
-					iv + count,
-					qx[k],
-					qy[k],
-					floor,
-					nx,
-					st,
-					l0,
-					-st,
-					ly,
-					fd,
-					fx,
-					fy,
-					gx,
-					gy
-				);
-				const indices = this._indices;
-				const i = ii + 3 * (count - 2);
-				indices[i] = iv + count - 2;
-				indices[i + 1] = iv + count;
-				indices[i + 2] = iv + count - 1;
-				return count + 1;
+				put(count++, 0, ty, 1 - qd[k] * fd);
+				tail = k;
+				break;
 			}
 
-			this.writeSideVertex(
-				iv + count++,
-				qx[k],
-				qy[k],
-				floor,
-				nx,
-				st,
-				l0,
-				-st,
-				ly,
-				fd,
-				fx,
-				fy,
-				gx,
-				gy
-			);
+			if (
+				ct < 0 &&
+				0 < j &&
+				j < n &&
+				Math.abs(qy[k]) <= eps &&
+				Math.abs(qy[sign < 0 ? j - 1 : m - j]) <= eps &&
+				Math.abs(qy[sign < 0 ? j + 1 : m - 2 - j]) <= eps
+			) {
+				isSkipped = true;
+				continue;
+			}
+
+			put(count++, qx[k], qy[k], 1 - qd[k] * fd);
 			if (isOnAxis) {
 				break;
 			}
 		}
-		this.writeFan(ii, iv, count);
+
+		if (0 <= tail) {
+			// The last triangle of the polygon with T is (Q[end - 1], Q, T), where Q is the point on the axis
+			this.writeFan(ii, iv, count);
+			put(count, qx[tail], qy[tail], 1 - qd[tail] * fd);
+			const indices = this._indices;
+			const i = ii + 3 * (count - 2);
+			indices[i] = iv + count - 2;
+			indices[i + 1] = iv + count;
+			indices[i + 2] = iv + count - 1;
+			return count + 1;
+		}
+		if (isSkipped) {
+			this.writeEars(ii, iv, count, eps * w);
+		} else {
+			this.writeFan(ii, iv, count);
+		}
 		return count;
+	}
+
+	/**
+	 * Writes the indices of the triangles of the polygon whose vertices are in the work arrays
+	 * WORK_POLY_X and WORK_POLY_Y in order, by clipping the ears.
+	 * The number of the written indices is 3 * (count - 2).
+	 *
+	 * @param tol - The tolerance of the cross products, with which the degenerated triangles are treated as ears
+	 */
+	protected writeEars(ii: number, iv: number, count: number, tol: number): void {
+		const px = EShapeSectorTriangulatedImpl.WORK_POLY_X;
+		const py = EShapeSectorTriangulatedImpl.WORK_POLY_Y;
+		const list = EShapeSectorTriangulatedImpl.WORK_POLY_L;
+		const indices = this._indices;
+		let area = 0;
+		for (let i = 0, j = count - 1; i < count; j = i++) {
+			area += px[j] * py[i] - px[i] * py[j];
+		}
+		const s = area < 0 ? -1 : 1;
+		for (let i = 0; i < count; ++i) {
+			list[i] = i;
+		}
+		let remaining = count;
+		while (3 < remaining) {
+			let ear = 0;
+			for (let i = 0; i < remaining; ++i) {
+				const a = list[0 < i ? i - 1 : remaining - 1];
+				const b = list[i];
+				const c = list[i + 1 < remaining ? i + 1 : 0];
+				if (s * this.cross(px, py, a, b, c) < -tol) {
+					continue;
+				}
+				let isEmpty = true;
+				for (let j = 0; j < remaining; ++j) {
+					const v = list[j];
+					if (
+						v !== a &&
+						v !== b &&
+						v !== c &&
+						tol < s * this.cross(px, py, a, b, v) &&
+						tol < s * this.cross(px, py, b, c, v) &&
+						tol < s * this.cross(px, py, c, a, v)
+					) {
+						isEmpty = false;
+						break;
+					}
+				}
+				if (isEmpty) {
+					ear = i;
+					break;
+				}
+			}
+			indices[ii++] = iv + list[0 < ear ? ear - 1 : remaining - 1];
+			indices[ii++] = iv + list[ear];
+			indices[ii++] = iv + list[ear + 1 < remaining ? ear + 1 : 0];
+			for (let i = ear + 1; i < remaining; ++i) {
+				list[i - 1] = list[i];
+			}
+			--remaining;
+		}
+		indices[ii++] = iv + list[0];
+		indices[ii++] = iv + list[1];
+		indices[ii++] = iv + list[2];
+	}
+
+	/**
+	 * Returns the cross product of (b - a) and (c - a).
+	 */
+	protected cross(px: number[], py: number[], a: number, b: number, c: number): number {
+		return (px[b] - px[a]) * (py[c] - py[a]) - (py[b] - py[a]) * (px[c] - px[a]);
 	}
 
 	/**
@@ -863,12 +935,6 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 		nv: number,
 		ni: number
 	): void {
-		const boundary = this._boundary;
-		boundary[0] = -bx;
-		boundary[1] = -h;
-		boundary[2] = +bx;
-		boundary[3] = 0;
-
 		const yc = h / (1 + st);
 		const fd = (1 + st) / (h * st);
 		const fs = (EShapeSectorTriangulatedImpl.SCALE - 1) / fd;
@@ -939,11 +1005,9 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 	): number {
 		const px = EShapeSectorTriangulatedImpl.WORK_ARC_X;
 		const py = EShapeSectorTriangulatedImpl.WORK_ARC_Y;
-		const nx = sign * ct;
-		const ly = sign * ct;
 
 		let count = 0;
-		this.writeSideVertex(iv + count++, 0, -yc, 0, nx, st, l0, -st, ly, fd, fx, fy, gx, gy);
+		this.writeSideVertex(iv + count++, 0, -yc, 0, sign, st, ct, l0, fd, fx, fy, gx, gy);
 		for (let j = 0; j <= n; ++j) {
 			const k = sign < 0 ? j : n + j;
 			this.writeSideVertex(
@@ -951,11 +1015,10 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 				px[k],
 				py[k],
 				0,
-				nx,
+				sign,
 				st,
+				ct,
 				l0,
-				-st,
-				ly,
 				fd,
 				fx,
 				fy,
@@ -989,27 +1052,26 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 		gx: number,
 		gy: number
 	): number {
-		const nx = sign * ct;
-		const ly = sign * ct;
-		this.writeSideVertex(iv, 0, fs / st, 0, nx, st, l0, -st, ly, fd, fx, fy, gx, gy);
+		// O' must be above A, which is below O if the sector is almost the whole ellipse
+		const yo = Math.min(fs / st, by < 0 ? -by : Infinity);
+		this.writeSideVertex(iv, 0, yo, 0, sign, st, ct, l0, fd, fx, fy, gx, gy);
 		this.writeSideVertex(
 			iv + 1,
 			sign * (bx + fs * ct),
 			-by + fs * st,
 			0,
-			nx,
+			sign,
 			st,
+			ct,
 			l0,
-			-st,
-			ly,
 			fd,
 			fx,
 			fy,
 			gx,
 			gy
 		);
-		this.writeSideVertex(iv + 2, sign * bx, -by, 0, nx, st, l0, -st, ly, fd, fx, fy, gx, gy);
-		this.writeSideVertex(iv + 3, 0, -yc, 0, nx, st, l0, -st, ly, fd, fx, fy, gx, gy);
+		this.writeSideVertex(iv + 2, sign * bx, -by, 0, sign, st, ct, l0, fd, fx, fy, gx, gy);
+		this.writeSideVertex(iv + 3, 0, -yc, 0, sign, st, ct, l0, fd, fx, fy, gx, gy);
 		this.writeFan(ii, iv, 4);
 		return 4;
 	}
@@ -1019,29 +1081,35 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 	// ----------------------------------------------------------------------------------------
 
 	/**
-	 * Writes a vertex whose clipping and length are computed from the parameters of a straight side.
-	 * The clipping is 1 + fd * (nx * x + ny * y), which is not less than the given floor,
-	 * and the length is l0 + lx * x + ly * y.
+	 * Writes a vertex whose clipping and length are computed from the straight side of the sign.
+	 * The clipping is 1 + fd * (n . p) where n = (sign * ct, st) is the outward unit normal of the straight side,
+	 * which is not less than the given floor, and the length is l0 + (-st, sign * ct) . p.
+	 *
+	 * If the vertex is inside and behind the apex of the straight side, that is, (sign * st, -ct) . p < 0,
+	 * the nearest point of the straight side is the apex O, so the clipping is 1 - fd * |p|.
+	 * It happens only if the sector is wider than the semi-ellipse.
 	 */
 	protected writeSideVertex(
 		vertex: number,
 		x: number,
 		y: number,
 		floor: number,
-		nx: number,
-		ny: number,
+		sign: number,
+		st: number,
+		ct: number,
 		l0: number,
-		lx: number,
-		ly: number,
 		fd: number,
 		fx: number,
 		fy: number,
 		gx: number,
 		gy: number
 	): void {
-		const clipping = Math.max(floor, 1 + fd * (nx * x + ny * y));
-		const length = l0 + lx * x + ly * y;
-		this.writeVertex(vertex, x, y, length, clipping, fd, fx, fy, gx, gy);
+		const length = l0 - st * x + sign * ct * y;
+		let clipping = 1 + fd * (sign * ct * x + st * y);
+		if (clipping < 1 && sign * st * x - ct * y < 0) {
+			clipping = 1 - fd * Math.sqrt(x * x + y * y);
+		}
+		this.writeVertex(vertex, x, y, length, Math.max(floor, clipping), fd, fx, fy, gx, gy);
 	}
 
 	/**
@@ -1064,7 +1132,7 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 	 * @param y - The Y coordinate in the frame where the sizes are positive
 	 * @param fd - The inverse of the distance where the clipping decreases from 1 to 0
 	 * @param fx - The factor to convert x to the UV
-	 * @param fy - The factor to convert y to the UV
+	 * @param fy - The factor to convert y to the UV, where the UV is zero at the top of the bounding box
 	 * @param gx - The sign of the X size, which flips the vertex
 	 * @param gy - The sign of the Y size, which flips the vertex
 	 */
@@ -1087,7 +1155,7 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 		this._lengths[vertex] = length;
 		this._clippings[vertex] = clipping;
 		this._uvs[vertex2] = 0.5 * (x * fx + 1);
-		this._uvs[vertex2 + 1] = 1 + y * fy;
+		this._uvs[vertex2 + 1] = this._uvOffsetY + y * fy;
 	}
 
 	/**
