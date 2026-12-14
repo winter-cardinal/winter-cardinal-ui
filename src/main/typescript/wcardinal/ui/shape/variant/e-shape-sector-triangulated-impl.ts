@@ -601,6 +601,7 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 		const ry = EShapeSectorTriangulatedImpl.WORK_RIM_Y;
 		const scale = EShapeSectorTriangulatedImpl.SCALE;
 		const indices = this._indices;
+		const hm = (m - 1) >> 1;
 		let iv = 0;
 		let ii = 0;
 		for (let k = 0; k < m - 1; ++k) {
@@ -630,12 +631,24 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 			this.writeVertex(iv + 1, q0x, q0y, lq0, cq0, fd, fx, fy, gx, gy);
 			this.writeVertex(iv + 2, r1x, r1y, lr1, scale, fd, fx, fy, gx, gy);
 			this.writeVertex(iv + 3, q1x, q1y, lq1, cq1, fd, fx, fy, gx, gy);
-			indices[ii++] = iv;
-			indices[ii++] = iv + 2;
-			indices[ii++] = iv + 3;
-			indices[ii++] = iv;
-			indices[ii++] = iv + 3;
-			indices[ii++] = iv + 1;
+			// The diagonal must start from the reflex vertex at the end. Q[0] = A (or Q[2N] = B) is the reflex vertex
+			// because R[0] is on the tangent of the medial axis, which is convex toward the arc.
+			// So the diagonal is Q[k]R[k + 1] in the left half and R[k]Q[k + 1] in the right half.
+			if (k < hm) {
+				indices[ii++] = iv;
+				indices[ii++] = iv + 2;
+				indices[ii++] = iv + 1;
+				indices[ii++] = iv + 2;
+				indices[ii++] = iv + 3;
+				indices[ii++] = iv + 1;
+			} else {
+				indices[ii++] = iv;
+				indices[ii++] = iv + 2;
+				indices[ii++] = iv + 3;
+				indices[ii++] = iv;
+				indices[ii++] = iv + 3;
+				indices[ii++] = iv + 1;
+			}
 			iv += 4;
 		}
 	}
