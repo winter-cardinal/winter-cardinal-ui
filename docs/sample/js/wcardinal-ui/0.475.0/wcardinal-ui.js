@@ -1,5 +1,5 @@
 /*!
- Winter Cardinal UI v0.474.1
+ Winter Cardinal UI v0.475.0
  Copyright (C) 2019-2026 Toshiba Corporation
  SPDX-License-Identifier: Apache-2.0
 
@@ -48097,10 +48097,10 @@
      * SPDX-License-Identifier: Apache-2.0
      */
     /**
-     * Converts the central angle of a sector to the half central angle in [0, PI / 2].
+     * Converts the central angle of a sector to the half central angle in [0, PI].
      */
     var toSectorAngleCentric = function (angle) {
-        return 0.5 * Math.max(0, Math.min(Math.PI, angle));
+        return Math.max(0, Math.min(Math.PI, 0.5 * angle));
     };
 
     /*
@@ -48108,11 +48108,17 @@
      * SPDX-License-Identifier: Apache-2.0
      */
     /**
-     * Converts the half central angle of sectors to the eccentric angle of the arc end points
+     * Converts the half central angle in [0, PI] of sectors to the eccentric angle of the arc end points
      * of the sector whose arc is on the ellipse with the semi-axes (w, h).
+     * The result is in [0, PI] and is greater than PI / 2 if the half central angle is greater than PI / 2.
      */
     var toSectorAngleEccentric = function (w, h, theta) {
-        return Math.atan((h / w) * Math.tan(theta));
+        var hpi = Math.PI * 0.5;
+        var dtheta = hpi - theta;
+        if (Math.abs(dtheta) <= Math.PI * 0.25) {
+            return hpi - Math.atan2(w * Math.sin(dtheta), h * Math.cos(dtheta));
+        }
+        return Math.atan2(h * Math.sin(theta), w * Math.cos(theta));
     };
 
     /*
@@ -48120,37 +48126,7 @@
      * SPDX-License-Identifier: Apache-2.0
      */
     /**
-     * Triangulates a sector whose arc is on the ellipse with the semi-axes (w, h) centered at the origin O.
-     * The vertices are computed in the frame where w and h are positive and flipped at the end.
-     *
-     * ## Points
-     *
-     * - O: the apex of the sector, the origin
-     * - A, B: the end points of the arc, (-w sin(ea), -h cos(ea)) and (+w sin(ea), -h cos(ea))
-     * - C: the point where the area of the sector becomes zero when the sector shrinks, (0, -h / (1 + sin(ca)))
-     * - P[k]: the points on the arc, k in [0, 2N] (P[0] = A, P[N] is the top, P[2N] = B)
-     * - Q[k]: the points on the medial axis of the sector, which are on the normal of the arc at P[k]
-     *   and equidistant from the arc and the straight sides (Q[0] = A, Q[N] = C, Q[2N] = B)
-     * - R[k]: the points P[k] shifted outward for the anti-aliasing
-     * - O': the point O shifted outward for the anti-aliasing
-     *
-     * ## Stroke sides
-     *
-     * The arc is stroked if any of the LEFT, TOP and RIGHT bits of the stroke side is set (ARC below),
-     * and the straight sides are stroked if the BOTTOM bit is set.
-     * The clipping of a vertex is 1 on the outline and decreases toward the inside by (the distance from the outline) * fd,
-     * where the outline is the arc and/or the straight sides depending on the stroke side.
-     *
-     * - ARC and BOTTOM (and NONE): the stroke is at the arc and the straight sides.
-     *   The sector is triangulated into the strip P[k], P[k + 1], Q[k + 1], Q[k] and
-     *   the two polygons O', A', Q[0], ..., Q[N] and O', B', Q[2N], ..., Q[N] at the bottom.
-     * - ARC: the stroke is only at the arc.
-     *   For a circle and a semi-ellipse, Q[k] are the points on the axis, which gives the exact sector with the strip only.
-     *   For the other ellipses, Q[k] are on the medial axis as ARC and BOTTOM, and the two polygons
-     *   O, Q[0], ..., Q[N] and O, Q[2N], ..., Q[N] are added at the bottom without the stroke and the anti-aliasing.
-     * - BOTTOM: the stroke is only at the straight sides.
-     *   It is the same as a polygon. Two triangle fans from C cover the area between the arc and the segments CA and CB,
-     *   and two quads O', A', A, C and O', B', B, C cover the rest.
+     * A sector triangulation.
      */
     var EShapeSectorTriangulatedImpl = /** @class */ (function () {
         function EShapeSectorTriangulatedImpl(parent) {
@@ -48165,6 +48141,8 @@
             this._angle = 0;
             this._sizeX = 0;
             this._sizeY = 0;
+            this._n = EShapeDefaults.CIRCLE_SEGMENT_COUNT >> 1;
+            this._uvOffsetY = 0;
             this._vertices = [];
             this._nvertices = 0;
             this._distances = [];
@@ -48295,10 +48273,10 @@
         };
         EShapeSectorTriangulatedImpl.prototype.update = function (sx, sy, angle, ssa, ssb) {
             // The number of the arc segments is 2n and the number of the points on the arc is m.
-            var n = EShapeDefaults.CIRCLE_SEGMENT_COUNT >> 2;
+            var n = this._n;
             var m = 2 * n + 1;
-            var nv = 4 * (m - 1) + 2 * (n + 4);
-            var ni = 4 * n + 2 * (n + 2);
+            var nv = 4 * (m - 1) + 2 * (n + 7);
+            var ni = 4 * n + 2 * (n + 5);
             this._nvertices = nv;
             this._nindices = ni;
             this._id += 1;
@@ -48315,25 +48293,42 @@
             var cea = Math.cos(ea);
             var bx = ax * sea;
             var by = ay * cea;
-            var bz = bx * bx + by * by;
-            if (bx <= 0 || bz <= 0) {
+            // The bounding box. It is wider than the end points if the arc is beyond the horizontal diameter,
+            // and it is lower than the apex if the end points are below the apex.
+            var ex = Math.PI * 0.5 <= ea ? ax : bx;
+            if (ex <= 0) {
                 this.updateEmpty(ax, ay, nv, ni);
                 return;
             }
+            var ey = 0 < by ? 0 : -by;
+            var boundary = this._boundary;
+            boundary[0] = -ex;
+            boundary[1] = -ay;
+            boundary[2] = +ex;
+            boundary[3] = ey;
             // The sine and cosine of the geometric half central angle
-            var oa = Math.sqrt(bz);
+            var oa = Math.sqrt(bx * bx + by * by);
             var st = bx / oa;
             var ct = by / oa;
             // The factors of the UVs and the signs of the flipping
-            var fx = 1 / bx;
-            var fy = 1 / ay;
+            var fx = 1 / ex;
+            var fy = 1 / (ay + ey);
             var gx = Math.sign(sx);
             var gy = Math.sign(sy);
+            this._uvOffsetY = ay * fy;
             if (!ssa && ssb) {
                 this.updateBottom(ax, ay, n, ea, sea, cea, bx, by, st, ct, fx, fy, gx, gy, nv, ni);
             }
+            else if (ssa && !ssb) {
+                if (ay <= ax) {
+                    this.updateArcX(ax, ay, n, ea, sea, cea, oa, st, ct, fx, fy, gx, gy, nv, ni);
+                }
+                else {
+                    this.updateArcY(ax, ay, n, ea, sea, cea, oa, st, ct, fx, fy, gx, gy, nv, ni);
+                }
+            }
             else {
-                this.updateArc(ax, ay, n, ea, sea, cea, bx, oa, st, ct, fx, fy, gx, gy, ssa, ssb, nv, ni);
+                this.updateAll(ax, ay, n, ea, sea, cea, oa, st, ct, fx, fy, gx, gy, nv, ni);
             }
         };
         /**
@@ -48347,254 +48342,420 @@
             boundary[3] = +h;
             this.pad(0, 0, nv, ni, 0);
         };
-        EShapeSectorTriangulatedImpl.prototype.updateArc = function (w, h, n, ea, sea, cea, bx, oa, st, ct, fx, fy, gx, gy, ssa, ssb, nv, ni) {
+        /**
+         * Precondition:
+         * * 0 < w
+         * * 0 < h
+         * * No stroke at the arc
+         * * Stroke is enabled only on the bottom
+         * * nv: 2n + 12 = 2 (n + 2) for the two fans + 2 * 4 for the two quads
+         * * ni: 2n + 4
+         */
+        EShapeSectorTriangulatedImpl.prototype.updateBottom = function (w, h, n, ea, sea, cea, bx, by, st, ct, fx, fy, gx, gy, nv, ni) {
             var m = 2 * n + 1;
-            // sided: the straight sides are the outline, which has the stroke and the anti-aliasing
-            // capped: the polygons are added at the bottom to cover the sector with the hard straight sides
-            // chained: Q is on the medial axis. Otherwise, Q is on the axis x = 0 (w <= h) or y = 0 (h < w)
-            // For a circle and a semi-ellipse, Q on the axis gives the exact sector.
-            var sided = !ssa || ssb;
-            var isExact = Math.abs(w - h) <= 1e-9 * w || Math.PI * 0.5 <= ea;
-            var capped = !sided && !isExact;
-            var chained = sided || capped;
-            this.computeArcPoints(w, h, n, ea, sea, cea);
-            this.computeArcNormals(w, h, n);
-            var dmax = this.computeMedialPoints(w, h, n, st, ct, chained);
-            if (capped) {
-                // The distance field of the arc must cover O, which is the farthest point from the arc,
-                // because the clipping in the polygons at the bottom is interpolated from the arc to O.
-                dmax = Math.max(dmax, h <= w ? h : oa);
+            var px = EShapeSectorTriangulatedImpl.WORK_ARC_X;
+            var py = EShapeSectorTriangulatedImpl.WORK_ARC_Y;
+            // Reused for the distances from the straight sides
+            var pd = EShapeSectorTriangulatedImpl.WORK_MEDIAL_D;
+            var scale = EShapeSectorTriangulatedImpl.SCALE;
+            // P[k] and the distance d[k] from the straight sides OA and OB for the left half, k in [0, N].
+            // If the foot of the perpendicular to the line OA is beyond O, the distance is |OP|.
+            // (st, ct) is the unit vector from A to O, so the inward unit normal of OA is (ct, -st).
+            var da = ea / n;
+            var cda = Math.cos(da);
+            var sda = Math.sin(da);
+            // The rotation of the eccentric angle by da, which is the rotation in the unit circle scaled by (w, h)
+            var rxy = (w / h) * sda;
+            var ryx = (h / w) * sda;
+            var x = -bx;
+            var y = -by;
+            var dmax = 0;
+            for (var k = 0; k < n; ++k) {
+                var d = st * x + ct * y < 0 ? ct * x - st * y : Math.sqrt(x * x + y * y);
+                px[k] = x;
+                py[k] = y;
+                pd[k] = d;
+                px[m - 1 - k] = -x;
+                py[m - 1 - k] = y;
+                pd[m - 1 - k] = d;
+                dmax = Math.max(dmax, d);
+                // Rotate by da
+                var nx = x * cda - y * rxy;
+                y = y * cda + x * ryx;
+                x = nx;
             }
+            // Use the exact values at the center to prevent the accumulation of the errors.
+            var dn = 0 < ct ? st * h : h;
+            px[n] = 0;
+            py[n] = -h;
+            pd[n] = dn;
+            dmax = Math.max(dmax, dn);
             if (dmax <= 0) {
                 this.updateEmpty(w, h, nv, ni);
                 return;
             }
-            var boundary = this._boundary;
-            boundary[0] = -bx;
-            boundary[1] = -h;
-            boundary[2] = +bx;
-            boundary[3] = 0;
             var fd = 1 / dmax;
-            var fs = (EShapeSectorTriangulatedImpl.SCALE - 1) * dmax;
-            this.computeRimPoints(n, fs, st, ct, sided);
-            // Strip: 4 * (m - 1) vertices and 2 * 3 * (m - 1) indices
-            this.writeStrip(m, fd, fx, fy, gx, gy);
-            var iv = 4 * (m - 1);
-            var ii = 6 * (m - 1);
-            // Polygons at the bottom: left (sign = -1) and right (sign = +1)
-            if (sided) {
-                for (var sign = -1; sign <= 1; sign += 2) {
-                    var count = this.writeSidePolygon(iv, ii, sign, n, w, oa, st, ct, fs, fd, fx, fy, gx, gy);
-                    iv += count;
-                    ii += 3 * (count - 2);
+            var fs = (scale - 1) * dmax;
+            // The length of O is |OA| + the length of the arc. The length of the point p on the left or right half
+            // is the one of O plus the projection of p to the straight side.
+            var arcLength = 0;
+            for (var k = 0; k < m - 1; ++k) {
+                arcLength += Math.hypot(px[k + 1] - px[k], py[k + 1] - py[k]);
+            }
+            var l0 = Math.sqrt(bx * bx + by * by) + arcLength;
+            // Triangle fans from O to the left half and the right half of the arc
+            var indices = this._indices;
+            var iv = 0;
+            var ii = 0;
+            // Left half
+            var ivl = iv;
+            this.writeVertex(iv++, 0, 0, l0, 1, fd, fx, fy, gx, gy);
+            for (var k = 0; k <= n; ++k) {
+                var vx = px[k];
+                var vy = py[k];
+                var length_1 = l0 - st * vx - ct * vy;
+                this.writeVertex(iv++, vx, vy, length_1, 1 - pd[k] * fd, fd, fx, fy, gx, gy);
+            }
+            for (var j = 1; j <= n; ++j) {
+                indices[ii++] = ivl;
+                indices[ii++] = ivl + j;
+                indices[ii++] = ivl + j + 1;
+            }
+            // Right half
+            var ivr = iv;
+            this.writeVertex(iv++, 0, 0, l0, 1, fd, fx, fy, gx, gy);
+            for (var k = n; k < m; ++k) {
+                var vx = px[k];
+                var vy = py[k];
+                var length_2 = l0 - st * vx + ct * vy;
+                this.writeVertex(iv++, vx, vy, length_2, 1 - pd[k] * fd, fd, fx, fy, gx, gy);
+            }
+            for (var j = 1; j <= n; ++j) {
+                indices[ii++] = ivr;
+                indices[ii++] = ivr + j;
+                indices[ii++] = ivr + j + 1;
+            }
+            // Quads O', A', A, O and O', B', B, O for the anti-aliasing of the straight sides.
+            // O' is the intersection of the shifted straight sides, which must be above A and B.
+            var yo = Math.min(fs / st, by < 0 ? -by : Infinity);
+            var co = 1 + fd * st * yo;
+            var ey = -by;
+            // Left half: O', A', A, O
+            var alx = -bx - fs * ct;
+            var aly = ey + fs * st;
+            var ivql = iv;
+            this.writeVertex(iv++, 0, yo, l0 - ct * yo, co, fd, fx, fy, gx, gy);
+            this.writeVertex(iv++, alx, aly, l0 - st * alx - ct * aly, scale, fd, fx, fy, gx, gy);
+            this.writeVertex(iv++, -bx, ey, l0 + st * bx - ct * ey, 1, fd, fx, fy, gx, gy);
+            this.writeVertex(iv++, 0, 0, l0, 1, fd, fx, fy, gx, gy);
+            indices[ii++] = ivql;
+            indices[ii++] = ivql + 1;
+            indices[ii++] = ivql + 2;
+            indices[ii++] = ivql;
+            indices[ii++] = ivql + 2;
+            indices[ii++] = ivql + 3;
+            // Right half: O', B', B, O
+            var arx = bx + fs * ct;
+            var ary = ey + fs * st;
+            var ivqr = iv;
+            this.writeVertex(iv++, 0, yo, l0 + ct * yo, co, fd, fx, fy, gx, gy);
+            this.writeVertex(iv++, arx, ary, l0 - st * arx + ct * ary, scale, fd, fx, fy, gx, gy);
+            this.writeVertex(iv++, bx, ey, l0 - st * bx + ct * ey, 1, fd, fx, fy, gx, gy);
+            this.writeVertex(iv++, 0, 0, l0, 1, fd, fx, fy, gx, gy);
+            indices[ii++] = ivqr;
+            indices[ii++] = ivqr + 1;
+            indices[ii++] = ivqr + 2;
+            indices[ii++] = ivqr;
+            indices[ii++] = ivqr + 2;
+            indices[ii++] = ivqr + 3;
+            this.pad(iv, ii, nv, ni, fd);
+        };
+        /**
+         * Precondition:
+         * * 0 < w
+         * * 0 < h
+         * * h <= w
+         * * No stroke at the bottom
+         */
+        EShapeSectorTriangulatedImpl.prototype.updateArcX = function (w, h, n, ea, sea, cea, oa, st, ct, fx, fy, gx, gy, nv, ni) {
+            this.computeArcMiters(w, h, n, ea, sea, cea);
+            var px = EShapeSectorTriangulatedImpl.WORK_ARC_X;
+            var py = EShapeSectorTriangulatedImpl.WORK_ARC_Y;
+            var nx = EShapeSectorTriangulatedImpl.WORK_NORMAL_X;
+            var ny = EShapeSectorTriangulatedImpl.WORK_NORMAL_Y;
+            var qd = EShapeSectorTriangulatedImpl.WORK_MEDIAL_D;
+            // Q[0] is A. Q[k] for k in (0, N) is on the axis y = 0 if A is on or below the axis,
+            // otherwise on the straight side AO. Q[N] is O. The distance d[k] is the one from the edges of the polyline at P[k].
+            var bx = w * sea;
+            var by = h * cea;
+            var isReflex = cea <= 0;
+            qd[0] = 0;
+            for (var k = 1; k < n; ++k) {
+                var y = py[k];
+                var nny = ny[k];
+                var d = -1;
+                if (!isReflex) {
+                    // dot(Nao, Np) where Nao = (-ct, st)
+                    var dn = st * nny - ct * nx[k];
+                    if (EShapeSectorTriangulatedImpl.EPSILON < Math.abs(dn)) {
+                        d = (ct * (px[k] + bx) - st * (y + by)) / dn;
+                    }
+                }
+                if (d < 0 && EShapeSectorTriangulatedImpl.EPSILON < Math.abs(nny)) {
+                    d = -y / nny;
+                }
+                qd[k] = d;
+            }
+            qd[n] = h / ny[n];
+            this.fillDistances(qd, n);
+            // If A is on or below the axis, Q[0] = A is on AO and Q[1] is on the axis, so the quad 0 is the pentagon
+            this.writeArc(w, h, n, h, isReflex ? 0 : -1, fx, fy, gx, gy, nv, ni);
+        };
+        /**
+         * Precondition:
+         * * 0 < w
+         * * 0 < h
+         * * w < h
+         * * No stroke at the bottom
+         */
+        EShapeSectorTriangulatedImpl.prototype.updateArcY = function (w, h, n, ea, sea, cea, oa, st, ct, fx, fy, gx, gy, nv, ni) {
+            this.computeArcMiters(w, h, n, ea, sea, cea);
+            var px = EShapeSectorTriangulatedImpl.WORK_ARC_X;
+            var py = EShapeSectorTriangulatedImpl.WORK_ARC_Y;
+            var nx = EShapeSectorTriangulatedImpl.WORK_NORMAL_X;
+            var ny = EShapeSectorTriangulatedImpl.WORK_NORMAL_Y;
+            var qd = EShapeSectorTriangulatedImpl.WORK_MEDIAL_D;
+            // Q[0] is A. Q[k] for k in (0, N) is on the straight side AO if P[k] is below the horizontal diameter,
+            // otherwise on the axis x = 0. Q[N] is on the axis with the same distance as Q[N - 1].
+            // ko is the last index on the straight side AO, so the quad ko is the pentagon.
+            var bx = w * sea;
+            var by = h * cea;
+            var below = EShapeSectorTriangulatedImpl.EPSILON * h;
+            var ko = 0;
+            qd[0] = 0;
+            for (var k = 1; k < n; ++k) {
+                var d = -1;
+                if (below < py[k]) {
+                    ko = k;
+                    // dot(Nao, Np) where Nao = (-ct, st)
+                    var dn = st * ny[k] - ct * nx[k];
+                    if (EShapeSectorTriangulatedImpl.EPSILON < Math.abs(dn)) {
+                        d = (ct * (px[k] + bx) - st * (py[k] + by)) / dn;
+                    }
+                }
+                if (d < 0 && EShapeSectorTriangulatedImpl.EPSILON < Math.abs(nx[k])) {
+                    d = -px[k] / nx[k];
+                }
+                qd[k] = d;
+            }
+            this.fillDistances(qd, n - 1);
+            qd[n] = qd[n - 1];
+            // The nearest point of the arc from O is the end point or the one on the horizontal diameter
+            this.writeArc(w, h, n, Math.PI * 0.5 <= ea ? w : oa, ko, fx, fy, gx, gy, nv, ni);
+        };
+        /**
+         * Computes P[k], the points on the left half of the arc, the lengths of the polyline P[0], ..., P[k],
+         * and Np[k], the inward miter vectors, in the work arrays for k in [0, N].
+         *
+         * The component of Np perpendicular to the edges P[k - 1]P[k] and P[k]P[k + 1] is 1,
+         * so Q = P + d Np is at the distance d from both edges.
+         * Np[0] is the unit normal of the edge P[0]P[1], and the edge after P[N] is the mirror of the one before.
+         */
+        EShapeSectorTriangulatedImpl.prototype.computeArcMiters = function (w, h, n, ea, sea, cea) {
+            var px = EShapeSectorTriangulatedImpl.WORK_ARC_X;
+            var py = EShapeSectorTriangulatedImpl.WORK_ARC_Y;
+            var ls = EShapeSectorTriangulatedImpl.WORK_ARC_L;
+            var nx = EShapeSectorTriangulatedImpl.WORK_NORMAL_X;
+            var ny = EShapeSectorTriangulatedImpl.WORK_NORMAL_Y;
+            // The rotation of the eccentric angle by da, which is the rotation in the unit circle scaled by (w, h)
+            var da = ea / n;
+            var cda = Math.cos(da);
+            var sda = Math.sin(da);
+            var rxy = (w / h) * sda;
+            var ryx = (h / w) * sda;
+            var x = -w * sea;
+            var y = -h * cea;
+            for (var k = 0; k < n; ++k) {
+                px[k] = x;
+                py[k] = y;
+                // Rotate by da
+                var nxt = x * cda - y * rxy;
+                y = y * cda + x * ryx;
+                x = nxt;
+            }
+            // Use the exact values at the center to prevent the accumulation of the errors.
+            px[n] = 0;
+            py[n] = -h;
+            // The edge from P[0] to P[1]. Np[0] is its normal because P[0] has no previous edge.
+            var ex = px[1] - px[0];
+            var ey = py[1] - py[0];
+            var el = Math.sqrt(ex * ex + ey * ey);
+            var hx = ex / el;
+            var hy = ey / el;
+            ls[0] = 0;
+            ls[1] = el;
+            nx[0] = -hy;
+            ny[0] = hx;
+            for (var k = 1; k <= n; ++k) {
+                // The next edge. The one after P[N] is the mirror of the one before.
+                var nhx = hx;
+                var nhy = -hy;
+                if (k < n) {
+                    ex = px[k + 1] - px[k];
+                    ey = py[k + 1] - py[k];
+                    el = Math.sqrt(ex * ex + ey * ey);
+                    nhx = ex / el;
+                    nhy = ey / el;
+                    ls[k + 1] = ls[k] + el;
+                }
+                // Vp = (-Hp.y, Hp.x). Tp is the tangent of the half of the angle between the normals.
+                var vx = -hy;
+                var vy = hx;
+                var dv = -nhy * vx + nhx * vy;
+                var dh = -nhy * hx + nhx * hy;
+                var t = 0 < dv ? dh / (1 + dv) : (1 - dv) / dh;
+                nx[k] = vx + t * hx;
+                ny[k] = vy + t * hy;
+                hx = nhx;
+                hy = nhy;
+            }
+            nx[n] = 0;
+        };
+        /**
+         * Replaces the invalid (negative) distances in [0, last] with the nearest valid ones.
+         */
+        EShapeSectorTriangulatedImpl.prototype.fillDistances = function (qd, last) {
+            for (var k = 1; k <= last; ++k) {
+                if (qd[k] < 0) {
+                    qd[k] = qd[k - 1];
                 }
             }
-            else if (capped) {
-                var co = Math.max(0, 1 - (w >= h ? h : oa) * fd);
-                for (var sign = -1; sign <= 1; sign += 2) {
-                    var count = this.writeCapPolygon(iv, ii, sign, n, w, co, fd, fx, fy, gx, gy);
-                    iv += count;
-                    ii += 3 * (count - 2);
+            for (var k = last - 1; 0 <= k; --k) {
+                if (qd[k] < 0) {
+                    qd[k] = qd[k + 1];
                 }
+            }
+        };
+        /**
+         * Returns the length at (x, y) in the frame of the edge P[k]P[k + 1],
+         * which is the length at P[k] plus the projection to the edge.
+         */
+        EShapeSectorTriangulatedImpl.prototype.toArcLength = function (k, x, y) {
+            var px = EShapeSectorTriangulatedImpl.WORK_ARC_X;
+            var py = EShapeSectorTriangulatedImpl.WORK_ARC_Y;
+            var ls = EShapeSectorTriangulatedImpl.WORK_ARC_L;
+            var ex = px[k + 1] - px[k];
+            var ey = py[k + 1] - py[k];
+            var el = Math.sqrt(ex * ex + ey * ey);
+            if (el <= 0) {
+                return ls[k];
+            }
+            return ls[k] + ((x - px[k]) * ex + (y - py[k]) * ey) / el;
+        };
+        /**
+         * Returns the twice of the signed area of the triangle (ax, ay), (bx, by), (cx, cy).
+         */
+        EShapeSectorTriangulatedImpl.prototype.toArea = function (ax, ay, bx, by, cx, cy) {
+            return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+        };
+        /**
+         * Writes the sector whose stroke is only at the arc from P, Np and d[k] for k in [0, N] in the work arrays.
+         * The sector is the strips and the pentagons at the bottom.
+         *
+         * @param dO - The distance from O to the arc
+         * @param ko - The index k of the quad which is the pentagon P[k], P[k + 1], Q[k + 1], O, Q[k]
+         * because Q[k] is on the straight side AO and Q[k + 1] is not, or -1 if there is no such quad.
+         */
+        EShapeSectorTriangulatedImpl.prototype.writeArc = function (w, h, n, dO, ko, fx, fy, gx, gy, nv, ni) {
+            var m = 2 * n + 1;
+            var qd = EShapeSectorTriangulatedImpl.WORK_MEDIAL_D;
+            // The distance field must cover O if O is the vertex of the polygons
+            var dmax = 0;
+            for (var k = 0; k <= n; ++k) {
+                dmax = Math.max(dmax, qd[k]);
+            }
+            if (0 <= ko) {
+                dmax = Math.max(dmax, dO);
+            }
+            if (!(0 < dmax)) {
+                this.updateEmpty(w, h, nv, ni);
+                return;
+            }
+            var fd = 1 / dmax;
+            this.writeStrips(n, fd, dmax, fx, fy, gx, gy);
+            var iv = 4 * (m - 1);
+            var ii = 6 * (m - 1);
+            // The rest of the sector. No stroke and no anti-aliasing at the straight sides.
+            var co = 1 - dO * fd;
+            if (0 <= ko) {
+                // Pentagon: Q[k], Q[k + 1], O for the left quad k = ko and the mirrored quad
+                var indices = this._indices;
+                var kr = m - 2 - ko;
+                var ivl = 4 * ko;
+                var ivr = 4 * kr;
+                var ivol = iv++;
+                var ivor = iv++;
+                this.writeVertex(ivol, 0, 0, this.toArcLength(ko, 0, 0), co, fd, fx, fy, gx, gy);
+                this.writeVertex(ivor, 0, 0, this.toArcLength(kr, 0, 0), co, fd, fx, fy, gx, gy);
+                indices[ii++] = ivl + 1;
+                indices[ii++] = ivl + 3;
+                indices[ii++] = ivol;
+                indices[ii++] = ivr + 1;
+                indices[ii++] = ivr + 3;
+                indices[ii++] = ivor;
             }
             this.pad(iv, ii, nv, ni, fd);
         };
         /**
-         * Computes P[k], the points on the arc, in the work arrays.
+         * Writes the strip P[k], P[k + 1], Q[k + 1], Q[k] for k in [0, 2N) from P, Np, d[k] and the lengths
+         * for k in [0, N] in the work arrays. The right half is mirrored from the left half in the work arrays.
+         * It writes 4 * 2N vertices and 6 * 2N indices from the head.
          *
-         * The sine and cosine of the angle are updated by the rotation to avoid calling Math.sin and Math.cos in the loop.
-         * The points are symmetric with respect to the axis x = 0, so only the left half is computed
-         * and the right half is mirrored from it.
+         * The strip is triangulated by the diagonal P[k]Q[k + 1] in the left half
+         * and by Q[k]P[k + 1] in the right half unless the quad is concave there. P is replaced with R,
+         * the point shifted outward for the anti-aliasing.
+         * Each quad owns its vertices so that the lengths are exact at the outline.
+         *
+         * @param dmax - The distance where the clipping decreases from 1 to 0
          */
-        EShapeSectorTriangulatedImpl.prototype.computeArcPoints = function (w, h, n, ea, sea, cea) {
+        EShapeSectorTriangulatedImpl.prototype.writeStrips = function (n, fd, dmax, fx, fy, gx, gy) {
             var m = 2 * n + 1;
             var px = EShapeSectorTriangulatedImpl.WORK_ARC_X;
             var py = EShapeSectorTriangulatedImpl.WORK_ARC_Y;
-            var da = ea / n;
-            var cda = Math.cos(da);
-            var sda = Math.sin(da);
-            var s = -sea;
-            var c = cea;
-            for (var k = 0; k <= n; ++k) {
-                // Use the exact values at the center to prevent the accumulation of the errors.
-                if (k === n) {
-                    s = 0;
-                    c = 1;
-                }
-                px[k] = w * s;
-                py[k] = -h * c;
-                // Rotate by da
-                var ns = s * cda + c * sda;
-                c = c * cda - s * sda;
-                s = ns;
-            }
-            for (var k = 0; k < n; ++k) {
-                px[m - 1 - k] = -px[k];
-                py[m - 1 - k] = py[k];
-            }
-        };
-        /**
-         * Computes the unit inward normals of the arc, the speeds of the arc, and the lengths of the polyline at P[k].
-         *
-         * The normal at P is Np = (-h x / w, -w y / h), whose magnitude is the speed of the arc.
-         * The lengths are the ones of the polyline, which is the actual outline, so that they are exact at clipping = 1.
-         */
-        EShapeSectorTriangulatedImpl.prototype.computeArcNormals = function (w, h, n) {
-            var m = 2 * n + 1;
-            var px = EShapeSectorTriangulatedImpl.WORK_ARC_X;
-            var py = EShapeSectorTriangulatedImpl.WORK_ARC_Y;
-            var nx = EShapeSectorTriangulatedImpl.WORK_NORMAL_X;
-            var ny = EShapeSectorTriangulatedImpl.WORK_NORMAL_Y;
-            var speeds = EShapeSectorTriangulatedImpl.WORK_SPEED;
             var ls = EShapeSectorTriangulatedImpl.WORK_ARC_L;
-            var hw = h / w;
-            var wh = w / h;
-            var l = 0;
-            for (var k = 0; k <= n; ++k) {
-                var dx = -hw * px[k];
-                var dy = -wh * py[k];
-                var speed = Math.sqrt(dx * dx + dy * dy);
-                nx[k] = dx / speed;
-                ny[k] = dy / speed;
-                speeds[k] = speed;
-                if (0 < k) {
-                    var ex = px[k] - px[k - 1];
-                    var ey = py[k] - py[k - 1];
-                    l += Math.sqrt(ex * ex + ey * ey);
-                }
-                ls[k] = l;
-            }
-            for (var k = 0; k < n; ++k) {
-                var j = m - 1 - k;
-                nx[j] = -nx[k];
-                ny[j] = ny[k];
-                speeds[j] = speeds[k];
-                ls[j] = 2 * ls[n] - ls[k];
-            }
-        };
-        /**
-         * Computes Q[k], the points on the normals, and their distances from P[k], and returns the maximum distance.
-         *
-         * If chained is true, Q is the point on the medial axis, that is, the point on the normal
-         * whose distance to the arc is equal to the distance to the straight sides.
-         * The distance delta is obtained from delta = -(n . P) - delta (n . normal) for the outward unit normals n of the sides.
-         * The clamps keep Q on the same side of the axis x = 0 as P and before the center of curvature,
-         * otherwise adjacent normals cross each other, which happens for tall ellipses.
-         *
-         * Otherwise, the normal is extended until it reaches x = 0 if w <= h, otherwise y = 0.
-         */
-        EShapeSectorTriangulatedImpl.prototype.computeMedialPoints = function (w, h, n, st, ct, chained) {
-            var m = 2 * n + 1;
-            var px = EShapeSectorTriangulatedImpl.WORK_ARC_X;
-            var py = EShapeSectorTriangulatedImpl.WORK_ARC_Y;
             var nx = EShapeSectorTriangulatedImpl.WORK_NORMAL_X;
             var ny = EShapeSectorTriangulatedImpl.WORK_NORMAL_Y;
-            var speeds = EShapeSectorTriangulatedImpl.WORK_SPEED;
             var qx = EShapeSectorTriangulatedImpl.WORK_MEDIAL_X;
             var qy = EShapeSectorTriangulatedImpl.WORK_MEDIAL_Y;
             var qd = EShapeSectorTriangulatedImpl.WORK_MEDIAL_D;
-            var u = w <= h ? w / h : h / w;
-            var dmax = 0;
-            for (var k = 0; k <= n; ++k) {
-                var x = px[k];
-                var y = py[k];
-                var nnx = nx[k];
-                var nny = ny[k];
-                var speed = speeds[k];
-                var delta = Infinity;
-                if (chained) {
-                    var da = 1 + -ct * nnx + st * nny;
-                    if (1e-9 < da) {
-                        delta = Math.min(delta, (ct * x - st * y) / da);
-                    }
-                    var db = 1 + ct * nnx + st * nny;
-                    if (1e-9 < db) {
-                        delta = Math.min(delta, (-ct * x - st * y) / db);
-                    }
-                    if (k !== n && 1e-12 < Math.abs(nnx)) {
-                        delta = Math.min(delta, -x / nnx);
-                    }
-                    delta = Math.max(0, Math.min(delta, (speed * speed * speed) / (w * h)));
-                }
-                // The distance between P and Q
-                var d = void 0;
-                if (Number.isFinite(delta)) {
-                    d = delta;
-                }
-                else {
-                    d = u * speed;
-                }
-                qx[k] = x + d * nnx;
-                qy[k] = y + d * nny;
-                qd[k] = d;
-                dmax = Math.max(dmax, d);
-            }
-            for (var k = 0; k < n; ++k) {
-                var j = m - 1 - k;
-                qx[j] = -qx[k];
-                qy[j] = qy[k];
-                qd[j] = qd[k];
-            }
-            return dmax;
-        };
-        /**
-         * Computes R[k], the points on the arc shifted outward by fs.
-         * If the straight sides are the outline, the end points are shifted
-         * to the intersections of the shifted arc and the shifted straight sides.
-         */
-        EShapeSectorTriangulatedImpl.prototype.computeRimPoints = function (n, fs, st, ct, sided) {
-            var m = 2 * n + 1;
-            var px = EShapeSectorTriangulatedImpl.WORK_ARC_X;
-            var py = EShapeSectorTriangulatedImpl.WORK_ARC_Y;
-            var nx = EShapeSectorTriangulatedImpl.WORK_NORMAL_X;
-            var ny = EShapeSectorTriangulatedImpl.WORK_NORMAL_Y;
-            var rx = EShapeSectorTriangulatedImpl.WORK_RIM_X;
-            var ry = EShapeSectorTriangulatedImpl.WORK_RIM_Y;
-            for (var k = 0; k < m; ++k) {
-                var x = px[k] - fs * nx[k];
-                var y = py[k] - fs * ny[k];
-                if (sided && (k === 0 || k === m - 1)) {
-                    var sign = k === 0 ? -1 : +1;
-                    // The miter of the outward normal of the arc (n1) and that of the straight side (n2)
-                    var n1x = -nx[k];
-                    var n1y = -ny[k];
-                    var n2x = sign * ct;
-                    var n2y = st;
-                    var miter = fs / Math.max(1 + n1x * n2x + n1y * n2y, 0.05);
-                    x = px[k] + miter * (n1x + n2x);
-                    y = py[k] + miter * (n1y + n2y);
-                }
-                rx[k] = x;
-                ry[k] = y;
-            }
-        };
-        /**
-         * Writes the strip P[k], P[k + 1], Q[k + 1], Q[k] with the vertices R[k], Q[k], R[k + 1] and Q[k + 1].
-         *
-         * Each quad owns its vertices. The length in a quad is the length at P[k] plus the projection
-         * to the chord P[k]P[k + 1], which is exact at clipping = 1 where the chord is the outline.
-         */
-        EShapeSectorTriangulatedImpl.prototype.writeStrip = function (m, fd, fx, fy, gx, gy) {
-            var px = EShapeSectorTriangulatedImpl.WORK_ARC_X;
-            var py = EShapeSectorTriangulatedImpl.WORK_ARC_Y;
-            var qx = EShapeSectorTriangulatedImpl.WORK_MEDIAL_X;
-            var qy = EShapeSectorTriangulatedImpl.WORK_MEDIAL_Y;
-            var qd = EShapeSectorTriangulatedImpl.WORK_MEDIAL_D;
-            var ls = EShapeSectorTriangulatedImpl.WORK_ARC_L;
             var rx = EShapeSectorTriangulatedImpl.WORK_RIM_X;
             var ry = EShapeSectorTriangulatedImpl.WORK_RIM_Y;
             var scale = EShapeSectorTriangulatedImpl.SCALE;
+            var fs = (scale - 1) * dmax;
+            // Q[k] and R[k] for the left half
+            for (var k = 0; k <= n; ++k) {
+                qx[k] = px[k] + qd[k] * nx[k];
+                qy[k] = py[k] + qd[k] * ny[k];
+                rx[k] = px[k] - fs * nx[k];
+                ry[k] = py[k] - fs * ny[k];
+            }
+            qx[n] = 0;
+            // The right half is the mirror of the left half
+            for (var k = 0; k < n; ++k) {
+                var j = m - 1 - k;
+                px[j] = -px[k];
+                py[j] = py[k];
+                qx[j] = -qx[k];
+                qy[j] = qy[k];
+                qd[j] = qd[k];
+                rx[j] = -rx[k];
+                ry[j] = ry[k];
+                ls[j] = 2 * ls[n] - ls[k];
+            }
             var indices = this._indices;
             var iv = 0;
             var ii = 0;
             for (var k = 0; k < m - 1; ++k) {
-                var x0 = px[k];
-                var y0 = py[k];
-                var l0 = ls[k];
-                var dl = ls[k + 1] - l0;
-                var fl = 0 < dl ? 1 / dl : 0;
-                var ex = (px[k + 1] - x0) * fl;
-                var ey = (py[k + 1] - y0) * fl;
                 var r0x = rx[k];
                 var r0y = ry[k];
                 var q0x = qx[k];
@@ -48603,199 +48764,395 @@
                 var r1y = ry[k + 1];
                 var q1x = qx[k + 1];
                 var q1y = qy[k + 1];
-                var lr0 = l0 + (r0x - x0) * ex + (r0y - y0) * ey;
-                var lq0 = l0 + (q0x - x0) * ex + (q0y - y0) * ey;
-                var lr1 = l0 + (r1x - x0) * ex + (r1y - y0) * ey;
-                var lq1 = l0 + (q1x - x0) * ex + (q1y - y0) * ey;
-                var cq0 = 1 - qd[k] * fd;
-                var cq1 = 1 - qd[k + 1] * fd;
-                this.writeVertex(iv, r0x, r0y, lr0, scale, fd, fx, fy, gx, gy);
-                this.writeVertex(iv + 1, q0x, q0y, lq0, cq0, fd, fx, fy, gx, gy);
-                this.writeVertex(iv + 2, r1x, r1y, lr1, scale, fd, fx, fy, gx, gy);
-                this.writeVertex(iv + 3, q1x, q1y, lq1, cq1, fd, fx, fy, gx, gy);
-                indices[ii++] = iv;
-                indices[ii++] = iv + 2;
-                indices[ii++] = iv + 3;
-                indices[ii++] = iv;
-                indices[ii++] = iv + 3;
-                indices[ii++] = iv + 1;
+                this.writeVertex(iv, r0x, r0y, this.toArcLength(k, r0x, r0y), scale, fd, fx, fy, gx, gy);
+                this.writeVertex(iv + 1, q0x, q0y, this.toArcLength(k, q0x, q0y), 1 - qd[k] * fd, fd, fx, fy, gx, gy);
+                this.writeVertex(iv + 2, r1x, r1y, this.toArcLength(k, r1x, r1y), scale, fd, fx, fy, gx, gy);
+                this.writeVertex(iv + 3, q1x, q1y, this.toArcLength(k, q1x, q1y), 1 - qd[k + 1] * fd, fd, fx, fy, gx, gy);
+                // The diagonal must start from the reflex vertex if any.
+                // The default is P[k]Q[k + 1] for the left half and Q[k]P[k + 1] for the right half.
+                var isDiagonalA = k < n
+                    ? 0 <= this.toArea(r0x, r0y, r1x, r1y, q1x, q1y) &&
+                        0 <= this.toArea(r0x, r0y, q1x, q1y, q0x, q0y)
+                    : this.toArea(r0x, r0y, r1x, r1y, q0x, q0y) < 0 ||
+                        this.toArea(r1x, r1y, q1x, q1y, q0x, q0y) < 0;
+                if (isDiagonalA) {
+                    indices[ii++] = iv;
+                    indices[ii++] = iv + 2;
+                    indices[ii++] = iv + 3;
+                    indices[ii++] = iv;
+                    indices[ii++] = iv + 3;
+                    indices[ii++] = iv + 1;
+                }
+                else {
+                    indices[ii++] = iv;
+                    indices[ii++] = iv + 2;
+                    indices[ii++] = iv + 1;
+                    indices[ii++] = iv + 2;
+                    indices[ii++] = iv + 3;
+                    indices[ii++] = iv + 1;
+                }
                 iv += 4;
             }
         };
         /**
-         * Writes the polygon O', R[end], Q[end], ..., Q[N] where the end is 0 for the left (sign = -1)
-         * and 2N for the right (sign = +1). The straight side OA (or OB) is the outline of the polygon.
-         * Returns the number of the written vertices.
-         *
-         * The chain of Q ends at the first point on the axis because the following points go back along the axis.
-         * Q is not always on the medial axis where it is clamped,
-         * so the clipping must not be less than the one of the arc.
-         *
-         * The clipping and the length are computed from the straight side:
-         * the outward unit normal is (sign * ct, st) and the length is oa + arc + (-st, sign * ct) . p.
+         * Precondition:
+         * * 0 < w
+         * * 0 < h
+         * * Stroke on the arc and the bottom
+         * * nv: 8n for the strips + 2 * (n + 7) for the polygons at the bottom and the extra vertices
+         * * ni: 4n for the strips + 2 * (n + 5) for the polygons at the bottom and the extra triangles
          */
-        EShapeSectorTriangulatedImpl.prototype.writeSidePolygon = function (iv, ii, sign, n, w, oa, st, ct, fs, fd, fx, fy, gx, gy) {
+        EShapeSectorTriangulatedImpl.prototype.updateAll = function (w, h, n, ea, sea, cea, oa, st, ct, fx, fy, gx, gy, nv, ni) {
+            this.computeArcMiters(w, h, n, ea, sea, cea);
             var m = 2 * n + 1;
-            var qx = EShapeSectorTriangulatedImpl.WORK_MEDIAL_X;
-            var qy = EShapeSectorTriangulatedImpl.WORK_MEDIAL_Y;
-            var qd = EShapeSectorTriangulatedImpl.WORK_MEDIAL_D;
-            var rx = EShapeSectorTriangulatedImpl.WORK_RIM_X;
-            var ry = EShapeSectorTriangulatedImpl.WORK_RIM_Y;
-            var l0 = oa + EShapeSectorTriangulatedImpl.WORK_ARC_L[m - 1];
-            var nx = sign * ct;
-            var ly = sign * ct;
-            var eps = 1e-9 * w;
-            var end = sign < 0 ? 0 : m - 1;
-            var count = 0;
-            this.writeSideVertex(iv + count++, 0, fs / st, -Infinity, nx, st, l0, -st, ly, fd, fx, fy, gx, gy);
-            this.writeSideVertex(iv + count++, rx[end], ry[end], -Infinity, nx, st, l0, -st, ly, fd, fx, fy, gx, gy);
-            for (var j = 0; j <= n; ++j) {
-                var k = sign < 0 ? j : m - 1 - j;
-                var floor = 1 - qd[k] * fd;
-                var isOnAxis = Math.abs(qx[k]) <= eps;
-                // Where Q is clamped, the clipping of the side reaches the floor at T on the axis before Q.
-                // Without T, the clipping on the axis is not linear and a dent appears at O.
-                var ty = -qd[k] / st;
-                if (isOnAxis && qy[k] < ty - eps) {
-                    this.writeSideVertex(iv + count++, 0, ty, floor, nx, st, l0, -st, ly, fd, fx, fy, gx, gy);
-                    this.writeFan(ii, iv, count);
-                    this.writeSideVertex(iv + count, qx[k], qy[k], floor, nx, st, l0, -st, ly, fd, fx, fy, gx, gy);
-                    var indices = this._indices;
-                    var i = ii + 3 * (count - 2);
-                    indices[i] = iv + count - 2;
-                    indices[i + 1] = iv + count;
-                    indices[i + 2] = iv + count - 1;
-                    return count + 1;
-                }
-                this.writeSideVertex(iv + count++, qx[k], qy[k], floor, nx, st, l0, -st, ly, fd, fx, fy, gx, gy);
-                if (isOnAxis) {
-                    break;
-                }
-            }
-            this.writeFan(ii, iv, count);
-            return count;
-        };
-        /**
-         * Writes the polygon O, Q[end], ..., Q[N] where the end is 0 for the left (sign = -1)
-         * and 2N for the right (sign = +1). The straight sides are hard edges without the stroke.
-         * Returns the number of the written vertices.
-         *
-         * The clipping of O is given by co, and the length of O is the one of the end point.
-         */
-        EShapeSectorTriangulatedImpl.prototype.writeCapPolygon = function (iv, ii, sign, n, w, co, fd, fx, fy, gx, gy) {
-            var m = 2 * n + 1;
-            var qx = EShapeSectorTriangulatedImpl.WORK_MEDIAL_X;
-            var qy = EShapeSectorTriangulatedImpl.WORK_MEDIAL_Y;
-            var qd = EShapeSectorTriangulatedImpl.WORK_MEDIAL_D;
+            var px = EShapeSectorTriangulatedImpl.WORK_ARC_X;
+            var py = EShapeSectorTriangulatedImpl.WORK_ARC_Y;
             var ls = EShapeSectorTriangulatedImpl.WORK_ARC_L;
-            var eps = 1e-9 * w;
-            var end = sign < 0 ? 0 : m - 1;
-            this.writeVertex(iv, 0, 0, ls[end], co, fd, fx, fy, gx, gy);
-            var count = 1;
-            for (var j = 0; j <= n; ++j) {
-                var k = sign < 0 ? j : m - 1 - j;
-                var clipping = 1 - qd[k] * fd;
-                this.writeVertex(iv + count++, qx[k], qy[k], ls[k], clipping, fd, fx, fy, gx, gy);
-                if (Math.abs(qx[k]) <= eps) {
+            var nx = EShapeSectorTriangulatedImpl.WORK_NORMAL_X;
+            var ny = EShapeSectorTriangulatedImpl.WORK_NORMAL_Y;
+            var qx = EShapeSectorTriangulatedImpl.WORK_MEDIAL_X;
+            var qy = EShapeSectorTriangulatedImpl.WORK_MEDIAL_Y;
+            var qd = EShapeSectorTriangulatedImpl.WORK_MEDIAL_D;
+            var epsilon = EShapeSectorTriangulatedImpl.EPSILON;
+            var scale = EShapeSectorTriangulatedImpl.SCALE;
+            // A = (-bx, -by). Nao = (ct, -st) is the inward unit normal of AO
+            // and Mao = (st, ct) is the unit vector from A to O, whose distance |OA| is oa.
+            var bx = w * sea;
+            var by = h * cea;
+            var isWideReflex = h < w && cea < 0;
+            qd[0] = 0;
+            qx[0] = -bx;
+            qy[0] = -by;
+            for (var k = 1; k < n; ++k) {
+                var x = px[k];
+                var y = py[k];
+                var vx = x + bx;
+                var vy = y + by;
+                var den = 1 - (ct * nx[k] - st * ny[k]);
+                var d = -1;
+                var isBeyond = true;
+                if (epsilon < den) {
+                    d = (ct * vx - st * vy) / den;
+                    var t = st * (vx + d * nx[k]) + ct * (vy + d * ny[k]);
+                    if (isWideReflex && t < 0) {
+                        // The foot of the perpendicular is beyond A, so AO is not the nearest side
+                        d = Infinity;
+                        isBeyond = false;
+                    }
+                    else {
+                        isBeyond = oa < t;
+                    }
+                }
+                if (isBeyond) {
+                    // d = |Q - O| where Q = P + d Np, that is, C0 d^2 + 2 C1 d + C2 = 0.
+                    // The roots are written as C2 / (-C1 -+ sqrt(C1^2 - C0 C2)) to avoid the cancellation when C0 is almost zero.
+                    // The smaller non-negative root is used. If there is none, d = -0.5 C2 / C1.
+                    var c0 = nx[k] * nx[k] + ny[k] * ny[k] - 1;
+                    var c1 = x * nx[k] + y * ny[k];
+                    var c2 = x * x + y * y;
+                    d = -1;
+                    var disc = c1 * c1 - c0 * c2;
+                    if (0 <= disc) {
+                        var s = Math.sqrt(disc);
+                        var d0 = -c1 - s;
+                        var d1 = -c1 + s;
+                        if (epsilon < Math.abs(d0)) {
+                            var r = c2 / d0;
+                            if (0 <= r) {
+                                d = r;
+                            }
+                        }
+                        if (epsilon < Math.abs(d1)) {
+                            var r = c2 / d1;
+                            if (0 <= r && (d < 0 || r < d)) {
+                                d = r;
+                            }
+                        }
+                    }
+                    if (d < 0) {
+                        if (c1 < -epsilon) {
+                            d = (-0.5 * c2) / c1;
+                        }
+                        else {
+                            d = qd[k - 1];
+                        }
+                    }
+                }
+                qd[k] = d;
+                qx[k] = x + d * nx[k];
+                qy[k] = y + d * ny[k];
+            }
+            // If the sector is wider than the semi-ellipse and h < w, Q[k] on the lower arc crosses the axis y = 0
+            // and gets nearer to the mirrored upper arc than to the straight side, and vice versa.
+            // Q[k] is clamped on the axis for k in [js, je] where Q crosses the axis and the mirrored arc exists.
+            var da = ea / n;
+            var js = n;
+            var je = -1;
+            // The points on the normals at P[js] and P[je] before the clamp, which are on the medial axis of the straight sides and the arc
+            var isx = 0;
+            var isy = 0;
+            var isd = Infinity;
+            var iex = 0;
+            var iey = 0;
+            var ied = Infinity;
+            if (isWideReflex) {
+                var kmax = 2 * ea - Math.PI + epsilon;
+                for (var k = 1; k < n; ++k) {
+                    if (k * da <= kmax && epsilon < Math.abs(ny[k]) && -py[k] / ny[k] < qd[k]) {
+                        js = Math.min(js, k);
+                        je = k;
+                    }
+                }
+                if (js <= je) {
+                    isx = qx[js];
+                    isy = qy[js];
+                    isd = qd[js];
+                    iex = qx[je];
+                    iey = qy[je];
+                    ied = qd[je];
+                }
+                for (var k = js; k <= je; ++k) {
+                    qd[k] = epsilon < Math.abs(ny[k]) ? -py[k] / ny[k] : qd[k - 1];
+                    qx[k] = px[k] + qd[k] * nx[k];
+                    qy[k] = 0;
+                }
+            }
+            for (var k = 1; k < n; ++k) {
+                if (!(qd[k] < Infinity)) {
+                    qd[k] = qd[k - 1];
+                    qx[k] = px[k] + qd[k] * nx[k];
+                    qy[k] = py[k] + qd[k] * ny[k];
+                }
+            }
+            // ic is the first k where Q[k] reaches the axis x = 0
+            var ic = n + 1;
+            for (var k = 1; k < n; ++k) {
+                if ((k < js || je < k) && 0 <= qx[k]) {
+                    ic = k;
                     break;
                 }
             }
-            this.writeFan(ii, iv, count);
-            return count;
-        };
-        /**
-         * The clipping is 1 - (the distance from the straight side) / d where d is the distance from C to OA (or OB).
-         */
-        EShapeSectorTriangulatedImpl.prototype.updateBottom = function (w, h, n, ea, sea, cea, bx, by, st, ct, fx, fy, gx, gy, nv, ni) {
-            var boundary = this._boundary;
-            boundary[0] = -bx;
-            boundary[1] = -h;
-            boundary[2] = +bx;
-            boundary[3] = 0;
-            var yc = h / (1 + st);
-            var fd = (1 + st) / (h * st);
-            var fs = (EShapeSectorTriangulatedImpl.SCALE - 1) / fd;
-            this.computeArcPoints(w, h, n, ea, sea, cea);
-            this.computeArcNormals(w, h, n);
-            // The length of O, which is the same as the one of writeSidePolygon: |OA| + the length of the arc
-            var l0 = Math.sqrt(bx * bx + by * by) + EShapeSectorTriangulatedImpl.WORK_ARC_L[2 * n];
-            // Triangle fans from C to the arc: left (sign = -1) and right (sign = +1)
-            var iv = 0;
-            var ii = 0;
-            for (var sign = -1; sign <= 1; sign += 2) {
-                var count = this.writeBottomFan(iv, ii, sign, n, yc, l0, st, ct, fd, fx, fy, gx, gy);
-                iv += count;
-                ii += 3 * (count - 2);
+            if (ic <= js) {
+                js = n;
+                je = -1;
             }
-            // Quads at the bottom: O', A', A, C and O', B', B, C
-            for (var sign = -1; sign <= 1; sign += 2) {
-                var count = this.writeBottomQuad(iv, ii, sign, bx, by, yc, l0, fs, st, ct, fd, fx, fy, gx, gy);
+            var cy = 0;
+            var cd = 0;
+            if (ic < n) {
+                var t = qx[ic - 1] / (qx[ic - 1] - qx[ic]);
+                cy = qy[ic - 1] + t * (qy[ic] - qy[ic - 1]);
+                // The distance at C is the one from the line P[ic - 1]P[ic] so that the polygon P[ic - 1], P[ic], Q[ic], C, Q[ic - 1]
+                // has the distance field of the edge, that is, dot(Vp, C - P[ic - 1]) where Vp is the inward unit normal of the edge.
+                // The edge length is already in ls.
+                var ex = px[ic] - px[ic - 1];
+                var ey = py[ic] - py[ic - 1];
+                var el = ls[ic] - ls[ic - 1];
+                cd = 0 < el ? (ey * px[ic - 1] + ex * (cy - py[ic - 1])) / el : qd[ic - 1];
+                // C is on the axis x = 0 at the same distance from the line P[ic - 1]P[ic] and from the straight sides,
+                // that is, the line AO if the sector is convex or the point O if the sector is reflex.
+                // Q[ic] may come from the point O even if the sector is convex, in which case the line Q[ic - 1]Q[ic] is not the medial axis.
+                if (0 < el) {
+                    var vx = -ey / el;
+                    var vy = ex / el;
+                    var den = vy + (0 < ct ? st : 1);
+                    if (epsilon < Math.abs(den)) {
+                        var y = (vx * px[ic - 1] + vy * py[ic - 1]) / den;
+                        if (-h < y && y < 0) {
+                            cy = y;
+                            cd = -vx * px[ic - 1] + vy * (y - py[ic - 1]);
+                        }
+                    }
+                }
+                for (var k = ic; k < n; ++k) {
+                    qd[k] = epsilon < Math.abs(nx[k]) ? -px[k] / nx[k] : qd[k - 1];
+                }
+                qd[n] = qd[n - 1];
+            }
+            else {
+                // Q[N] = O + d[N] No where No is the unit normal at O
+                qd[n] = h / (ny[n] - (0 <= ct ? -1 / st : -1));
+            }
+            var dmax = cd;
+            for (var k = 0; k <= n; ++k) {
+                dmax = Math.max(dmax, qd[k]);
+            }
+            if (!(0 < dmax && dmax < Infinity)) {
+                this.updateEmpty(w, h, nv, ni);
+                return;
+            }
+            var fd = 1 / dmax;
+            var fs = (scale - 1) * dmax;
+            this.writeStrips(n, fd, dmax, fx, fy, gx, gy);
+            var iv = 4 * (m - 1);
+            var ii = 6 * (m - 1);
+            // The triangle Q[ic - 1], Q[ic], C and the mirrored one fill the gap between the strips and the polygons at the bottom.
+            var indices = this._indices;
+            var hasC = ic < n;
+            var kq = hasC ? ic : n + 1;
+            if (hasC) {
+                var kl = ic - 1;
+                var kr = m - 1 - ic;
+                var co = 1 - cd * fd;
+                this.writeVertex(iv, 0, cy, this.toArcLength(kl, 0, cy), co, fd, fx, fy, gx, gy);
+                indices[ii++] = 4 * kl + 1;
+                indices[ii++] = 4 * kl + 3;
+                indices[ii++] = iv++;
+                this.writeVertex(iv, 0, cy, this.toArcLength(kr, 0, cy), co, fd, fx, fy, gx, gy);
+                indices[ii++] = 4 * kr + 1;
+                indices[ii++] = 4 * kr + 3;
+                indices[ii++] = iv++;
+            }
+            // The bottom polygon crosses the axis y = 0 at JL between Q[js - 1] and the point on the normal at P[js] before the clamp,
+            // and at JU between the point at P[je] before the clamp and Q[je + 1] (or C).
+            var jlx = 0;
+            var jld = 0;
+            var jux = 0;
+            var jud = 0;
+            if (js <= je) {
+                var hasIs = isd < Infinity;
+                var sx = hasIs ? isx : qx[js];
+                var sy = hasIs ? isy : qy[js];
+                var sd = hasIs ? isd : qd[js];
+                var ya = qy[js - 1];
+                var tl = epsilon < ya - sy ? Math.max(0, Math.min(1, ya / (ya - sy))) : 0.5;
+                jlx = qx[js - 1] + tl * (sx - qx[js - 1]);
+                jld = qd[js - 1] + tl * (sd - qd[js - 1]);
+                var hasIe = ied < Infinity;
+                var xb = je + 1 < kq ? qx[je + 1] : 0;
+                var yb = je + 1 < kq ? qy[je + 1] : cy;
+                var db = je + 1 < kq ? qd[je + 1] : cd;
+                if (hasIe) {
+                    var tu = epsilon < iey - yb ? Math.max(0, Math.min(1, iey / (iey - yb))) : 0.5;
+                    jux = iex + tu * (xb - iex);
+                    jud = ied + tu * (db - ied);
+                }
+                else {
+                    // The straight side is not the nearest at P[je], so the clamped Q[je] is far from the junction.
+                    // The junction is on the medial axis of the straight side and the arc, which is Q[je + 1], Q[je + 2], ...,
+                    // so it is the point where the extension of the edge Q[je + 1]Q[je + 2] backward reaches the axis.
+                    var xc = je + 2 < kq ? qx[je + 2] : 0;
+                    var yc = je + 2 < kq ? qy[je + 2] : cy;
+                    var dc = je + 2 < kq ? qd[je + 2] : cd;
+                    var tu = yb < 0 && epsilon < yb - yc ? yb / (yb - yc) : 0;
+                    jux = Math.max(qx[je], xb + tu * (xc - xb));
+                    jud = db + tu * (dc - db);
+                }
+                // The junctions are on the axis y = 0 where the distance to the straight side AO is equal to the one to the arc.
+                // The latter is the one at the clamped Q, which is on the axis too.
+                jlx = this.toJunctionX(qx[js], qd[js], jlx, bx, by);
+                jld = qd[js];
+                jux = this.toJunctionX(qx[je], qd[je], jux, bx, by);
+                jud = qd[je];
+            }
+            // The polygons O', A', Q[0], ..., Q[js - 1], JL, JU, Q[je + 1], ..., Q[ic - 1], C, O at the bottom.
+            // O' is the intersection of the shifted straight sides, which must be above A and B.
+            var yo = Math.min(fs / st, by < 0 ? -by : Infinity);
+            var l0 = oa + 2 * ls[n];
+            for (var f = 1; -1 <= f; f -= 2) {
+                var count = this.writeSide(iv, ii, f, kq, hasC, cy, cd, js, je, jlx, jld, jux, jud, yo, l0, bx, by, st, ct, fd, fs, fx, fy, gx, gy);
                 iv += count;
                 ii += 3 * (count - 2);
+                // The triangles Q[js - 1], Q[js], JL and JU, Q[je], Q[je + 1] fill the gap between the strips and the polygon.
+                // The mirrored ones have the quads of the mirrored indices, whose vertices are in the reversed order.
+                // JL and JU are written again for the triangles because the lengths of the strips are the ones of the arc,
+                // whereas the lengths of the polygon are the ones of the straight side.
+                if (js <= je) {
+                    var ql = 0 < f ? js - 1 : m - 1 - js;
+                    var qu = 0 < f ? je : m - 2 - je;
+                    var xl = f * jlx;
+                    var xu = f * jux;
+                    this.writeVertex(iv, xl, 0, this.toArcLength(ql, xl, 0), 1 - jld * fd, fd, fx, fy, gx, gy);
+                    this.writeVertex(iv + 1, xu, 0, this.toArcLength(qu, xu, 0), 1 - jud * fd, fd, fx, fy, gx, gy);
+                    indices[ii++] = 4 * ql + 1;
+                    indices[ii++] = 4 * ql + 3;
+                    indices[ii++] = iv;
+                    indices[ii++] = iv + 1;
+                    indices[ii++] = 4 * qu + 1;
+                    indices[ii++] = 4 * qu + 3;
+                    iv += 2;
+                }
             }
             this.pad(iv, ii, nv, ni, fd);
         };
         /**
-         * Writes the triangle fan from C to the arc of the left half (sign = -1) or the right half (sign = +1).
-         * Returns the number of the written vertices.
+         * Returns x in [xe, 0] where the distance from (x, 0) to the straight side AO, A = (-bx, -by), is e.
+         * The distance is decreasing toward the apex O, so it is found by the bisection.
+         * If the distance at xe is not greater than e, the fallback is returned.
+         */
+        EShapeSectorTriangulatedImpl.prototype.toJunctionX = function (xe, e, fallback, bx, by) {
+            if (!(this.toSideDistance(xe, bx, by) > e)) {
+                return fallback;
+            }
+            var lo = xe;
+            var hi = 0;
+            for (var i = 0; i < 32; ++i) {
+                var mid = 0.5 * (lo + hi);
+                if (this.toSideDistance(mid, bx, by) > e) {
+                    lo = mid;
+                }
+                else {
+                    hi = mid;
+                }
+            }
+            return 0.5 * (lo + hi);
+        };
+        /**
+         * Returns the distance from (x, 0) to the segment AO where A = (-bx, -by) and O is the origin.
+         */
+        EShapeSectorTriangulatedImpl.prototype.toSideDistance = function (x, bx, by) {
+            var l2 = bx * bx + by * by;
+            var t = Math.max(0, Math.min(1, (-x * bx) / l2));
+            return Math.hypot(x + t * bx, t * by);
+        };
+        /**
+         * Writes the polygon O, O', A', Q[0], ..., Q[kq - 1], C at the bottom as the triangle fan from O
+         * and returns the number of the written vertices.
+         * The straight side OA is the outline of the polygon, so the lengths are the ones of the straight side.
+         * Q[k] for k in [js, je] are replaced with the single point J = (jx, 0) if js <= je.
          *
-         * The clipping is 1 + fd * (n . p) where n is the outward unit normal of the straight side,
-         * and the length is l0 + (-st, sign * ct) . p, which is the same as the one of writeSidePolygon
-         * so that the dashes of the straight sides do not depend on the stroke side.
+         * @param f - 1 for the left half or -1 for the right half, which is the mirror of the left half
+         * @param hasC - True if the polygon has C
          */
-        EShapeSectorTriangulatedImpl.prototype.writeBottomFan = function (iv, ii, sign, n, yc, l0, st, ct, fd, fx, fy, gx, gy) {
-            var px = EShapeSectorTriangulatedImpl.WORK_ARC_X;
-            var py = EShapeSectorTriangulatedImpl.WORK_ARC_Y;
-            var nx = sign * ct;
-            var ly = sign * ct;
-            var count = 0;
-            this.writeSideVertex(iv + count++, 0, -yc, 0, nx, st, l0, -st, ly, fd, fx, fy, gx, gy);
-            for (var j = 0; j <= n; ++j) {
-                var k = sign < 0 ? j : n + j;
-                this.writeSideVertex(iv + count++, px[k], py[k], 0, nx, st, l0, -st, ly, fd, fx, fy, gx, gy);
-            }
-            this.writeFan(ii, iv, count);
-            return count;
-        };
-        /**
-         * Writes the quad O', A', A, C (sign = -1) or O', B', B, C (sign = +1) at the bottom.
-         * O' is shifted outward by fs / st, and A' (B') is shifted outward by fs perpendicular to the straight side.
-         * Returns the number of the written vertices.
-         */
-        EShapeSectorTriangulatedImpl.prototype.writeBottomQuad = function (iv, ii, sign, bx, by, yc, l0, fs, st, ct, fd, fx, fy, gx, gy) {
-            var nx = sign * ct;
-            var ly = sign * ct;
-            this.writeSideVertex(iv, 0, fs / st, 0, nx, st, l0, -st, ly, fd, fx, fy, gx, gy);
-            this.writeSideVertex(iv + 1, sign * (bx + fs * ct), -by + fs * st, 0, nx, st, l0, -st, ly, fd, fx, fy, gx, gy);
-            this.writeSideVertex(iv + 2, sign * bx, -by, 0, nx, st, l0, -st, ly, fd, fx, fy, gx, gy);
-            this.writeSideVertex(iv + 3, 0, -yc, 0, nx, st, l0, -st, ly, fd, fx, fy, gx, gy);
-            this.writeFan(ii, iv, 4);
-            return 4;
-        };
-        // ----------------------------------------------------------------------------------------
-        // Writers
-        // ----------------------------------------------------------------------------------------
-        /**
-         * Writes a vertex whose clipping and length are computed from the parameters of a straight side.
-         * The clipping is 1 + fd * (nx * x + ny * y), which is not less than the given floor,
-         * and the length is l0 + lx * x + ly * y.
-         */
-        EShapeSectorTriangulatedImpl.prototype.writeSideVertex = function (vertex, x, y, floor, nx, ny, l0, lx, ly, fd, fx, fy, gx, gy) {
-            var clipping = Math.max(floor, 1 + fd * (nx * x + ny * y));
-            var length = l0 + lx * x + ly * y;
-            this.writeVertex(vertex, x, y, length, clipping, fd, fx, fy, gx, gy);
-        };
-        /**
-         * Writes the indices of a triangle fan from the first vertex.
-         * The number of the written indices is 3 * (count - 2).
-         */
-        EShapeSectorTriangulatedImpl.prototype.writeFan = function (ii, iv, count) {
+        EShapeSectorTriangulatedImpl.prototype.writeSide = function (iv, ii, f, kq, hasC, cy, cd, js, je, jlx, jld, jux, jud, yo, l0, bx, by, st, ct, fd, fs, fx, fy, gx, gy) {
+            var qx = EShapeSectorTriangulatedImpl.WORK_MEDIAL_X;
+            var qy = EShapeSectorTriangulatedImpl.WORK_MEDIAL_Y;
+            var qd = EShapeSectorTriangulatedImpl.WORK_MEDIAL_D;
+            var scale = EShapeSectorTriangulatedImpl.SCALE;
             var indices = this._indices;
-            for (var i = 1; i < count - 1; ++i) {
-                indices[ii++] = iv;
-                indices[ii++] = iv + i;
-                indices[ii++] = iv + i + 1;
+            // The length of the point (x, y) of the left half is the one of O plus the projection to the straight side
+            var ivo = iv;
+            this.writeVertex(iv++, 0, 0, l0, 1, fd, fx, fy, gx, gy);
+            var ivc = iv;
+            this.writeVertex(iv++, 0, yo, l0 - f * ct * yo, 1 + fd * st * yo, fd, fx, fy, gx, gy);
+            var ax = -bx - fs * ct;
+            var ay = -by + fs * st;
+            this.writeVertex(iv++, f * ax, ay, l0 - f * (st * ax + ct * ay), scale, fd, fx, fy, gx, gy);
+            for (var k = 0; k < kq; ++k) {
+                if (js <= k && k <= je) {
+                    if (k === js) {
+                        // JL and JU are on the axis y = 0
+                        var lengthl = l0 - f * (st * jlx);
+                        this.writeVertex(iv++, f * jlx, 0, lengthl, 1 - jld * fd, fd, fx, fy, gx, gy);
+                        var lengthu = l0 - f * (st * jux);
+                        this.writeVertex(iv++, f * jux, 0, lengthu, 1 - jud * fd, fd, fx, fy, gx, gy);
+                    }
+                    continue;
+                }
+                var x = qx[k];
+                var y = qy[k];
+                var length_3 = l0 - f * (st * x + ct * y);
+                this.writeVertex(iv++, f * x, y, length_3, 1 - qd[k] * fd, fd, fx, fy, gx, gy);
             }
+            if (hasC) {
+                this.writeVertex(iv++, 0, cy, l0 - f * ct * cy, 1 - cd * fd, fd, fx, fy, gx, gy);
+            }
+            // The mirror reverses the winding
+            for (var i = ivc + 1; i < iv; ++i) {
+                indices[ii++] = ivo;
+                indices[ii++] = 0 < f ? i - 1 : i;
+                indices[ii++] = 0 < f ? i : i - 1;
+            }
+            return iv - ivo;
         };
         /**
          * Writes a vertex.
@@ -48804,19 +49161,19 @@
          * @param y - The Y coordinate in the frame where the sizes are positive
          * @param fd - The inverse of the distance where the clipping decreases from 1 to 0
          * @param fx - The factor to convert x to the UV
-         * @param fy - The factor to convert y to the UV
+         * @param fy - The factor to convert y to the UV, where the UV is zero at the top of the bounding box
          * @param gx - The sign of the X size, which flips the vertex
          * @param gy - The sign of the Y size, which flips the vertex
          */
-        EShapeSectorTriangulatedImpl.prototype.writeVertex = function (vertex, x, y, length, clipping, fd, fx, fy, gx, gy) {
-            var vertex2 = vertex << 1;
-            this._vertices[vertex2] = gx * x;
-            this._vertices[vertex2 + 1] = gy * y;
-            this._distances[vertex] = fd;
-            this._lengths[vertex] = length;
-            this._clippings[vertex] = clipping;
-            this._uvs[vertex2] = 0.5 * (x * fx + 1);
-            this._uvs[vertex2 + 1] = 1 + y * fy;
+        EShapeSectorTriangulatedImpl.prototype.writeVertex = function (iv, x, y, length, clipping, fd, fx, fy, gx, gy) {
+            var iv2 = iv << 1;
+            this._vertices[iv2] = gx * x;
+            this._vertices[iv2 + 1] = gy * y;
+            this._distances[iv] = fd;
+            this._lengths[iv] = length;
+            this._clippings[iv] = clipping;
+            this._uvs[iv2] = 0.5 * (x * fx + 1);
+            this._uvs[iv2 + 1] = this._uvOffsetY + y * fy;
         };
         /**
          * Fills the unused tail with degenerated triangles and trims the arrays
@@ -48845,6 +49202,8 @@
         };
         /** The ratio of the outer edge, where the clipping is 1, to the edge of the anti-aliasing */
         EShapeSectorTriangulatedImpl.SCALE = 1.1;
+        /** The threshold to treat a value as zero in the divisions and the comparisons */
+        EShapeSectorTriangulatedImpl.EPSILON = 1e-9;
         // Work arrays shared by all the instances because they are used only in a single synchronous triangulation.
         // All of them are indexed by k, which is in [0, 2N].
         /** P: the points on the arc */
@@ -48852,11 +49211,9 @@
         EShapeSectorTriangulatedImpl.WORK_ARC_Y = [];
         /** The lengths of the polyline P[0], ..., P[k] */
         EShapeSectorTriangulatedImpl.WORK_ARC_L = [];
-        /** The unit inward normals of the arc */
+        /** The inward miter vectors of the arc */
         EShapeSectorTriangulatedImpl.WORK_NORMAL_X = [];
         EShapeSectorTriangulatedImpl.WORK_NORMAL_Y = [];
-        /** The magnitudes of the tangents, that is, the speeds of the arc */
-        EShapeSectorTriangulatedImpl.WORK_SPEED = [];
         /** Q: the points on the normals */
         EShapeSectorTriangulatedImpl.WORK_MEDIAL_X = [];
         EShapeSectorTriangulatedImpl.WORK_MEDIAL_Y = [];
@@ -48874,6 +49231,8 @@
      */
     /**
      * Tests whether the point is in the sector shrunk by `sa` at the arc and by `ss` at the straight sides.
+     * If the sector is wider than the semi-ellipse, the sector is the union of the half planes of the straight sides
+     * and the straight sides are joined around the apex. Otherwise, it is the intersection of them.
      *
      * @param st - The sine of the half central angle
      * @param ct - The cosine of the half central angle
@@ -48890,23 +49249,38 @@
             return false;
         }
         var ay1 = st * y;
-        return -ct * x + ay1 <= -ss && ct * x + ay1 <= -ss;
+        var left = -ct * x + ay1 <= -ss;
+        var right = ct * x + ay1 <= -ss;
+        if (ct < 0) {
+            // Restore the arc-facing cone of a reflex sector outside the round join at O.
+            // With r = |OA| = |OB| > 0, A = (-r*st, -r*ct) and B = (r*st, -r*ct):
+            // 0 <= dot(O-A, P-O) = r*(st*x + ct*y) && 0 <= dot(O-B, P-O) = r*(-st*x + ct*y).
+            // Dividing by r, both being nonnegative means st*x <= ct*y && -st*x <= ct*y.
+            // These combine to |st*x| <= ct*y.
+            return left || right || (Math.abs(st * x) <= ct * y && ss * ss <= x * x + y * y);
+        }
+        else {
+            return left && right;
+        }
     };
-    var hitTestSectorFill = function (shape, x, y, bx, by) {
+    /**
+     * Tests the fill, which is relative to the bounding box [-bx, +bx] x [-ay, +by] of the sector.
+     */
+    var hitTestSectorFill = function (shape, x, y, bx, ay, by) {
         var fill = shape.fill;
         if (fill.enable) {
             var percent = Math.max(0, Math.min(1, fill.percent));
             if (1 <= percent) {
                 return true;
             }
-            // The fill is relative to the bounding box [-bx, +bx] x [-by, 0] of the sector.
+            var height = ay + by;
             switch (fill.direction) {
                 case EShapeFillDirection.TOP:
-                    return y + by <= percent * by;
+                    return y + ay <= percent * height;
                 case EShapeFillDirection.RIGHT:
                     return (1 - percent) * (2 * bx) <= x + bx;
                 case EShapeFillDirection.BOTTOM:
-                    return (1 - percent) * by <= y + by;
+                    return (1 - percent) * height <= y + ay;
                 case EShapeFillDirection.LEFT:
                     return x + bx <= percent * (2 * bx);
             }
@@ -48918,8 +49292,10 @@
         if (ca <= 0 || ax <= 0 || ay <= 0) {
             return false;
         }
+        // At a full turn, the arc covers the whole ellipse and the straight sides overlap.
         var ea = toSectorAngleEccentric(ax, ay, ca);
-        var bx = ax * Math.sin(ea);
+        var bx = Math.PI * 0.5 <= ea ? ax : ax * Math.sin(ea);
+        var by = Math.max(0, -ay * Math.cos(ea));
         var st = Math.sin(ca);
         var ct = Math.cos(ca);
         var fill = shape.fill;
@@ -48928,7 +49304,7 @@
         var strokeSideBottom = (strokeSide & EShapeStrokeSide.BOTTOM) !== 0;
         var strokeWidth = strokeSideArc || strokeSideBottom ? sw : 0;
         if ((fill.enable || 0 < strokeWidth) && isInSector(x, y, ax, ay, st, ct, 0, 0)) {
-            if (fill.enable && hitTestSectorFill(shape, x, y, bx, ay)) {
+            if (fill.enable && hitTestSectorFill(shape, x, y, bx, ay, by)) {
                 return true;
             }
             if (0 < strokeWidth) {
@@ -48971,7 +49347,7 @@
         });
         Object.defineProperty(EShapeSector.prototype, "angle", {
             /**
-             * The central angle of the sector. Must be in [0, PI].
+             * The central angle of the sector. Must be in [0, 2 * PI].
              */
             get: function () {
                 return this._angle;
@@ -57508,6 +57884,7 @@
             this._strokeWidth = 0;
             this._sizeX = 0;
             this._sizeY = 0;
+            this._n = EShapeDefaults.CIRCLE_SEGMENT_COUNT >> 2;
             this._radius = 0;
             this._corner = EShapeCorner.NONE;
             this._vertices = [];
@@ -57649,7 +58026,7 @@
             boundary[1] = -ay;
             boundary[2] = +ax;
             boundary[3] = +ay;
-            var n = EShapeDefaults.CIRCLE_SEGMENT_COUNT >> 2;
+            var n = this._n;
             var nv = 9 * n + 6;
             var ni = 3 * n + 6;
             this._nvertices = nv;
