@@ -91,12 +91,11 @@ export const hitTestSector = (
 	}
 
 	// The sector is the whole ellipse without the straight sides if the half central angle is almost PI.
-	const isFull = Math.PI - ca <= 1e-4;
 	const ea = toSectorAngleEccentric(ax, ay, ca);
 	const bx = Math.PI * 0.5 <= ea ? ax : ax * Math.sin(ea);
 	const by = Math.max(0, -ay * Math.cos(ea));
-	const st = isFull ? 0 : Math.sin(ca);
-	const ct = isFull ? -1 : Math.cos(ca);
+	const st = Math.sin(ca);
+	const ct = Math.cos(ca);
 	const fill = shape.fill;
 	const strokeSide = shape.stroke.side;
 	const strokeSideArc = (strokeSide & EShapeStrokeSide.NOT_BOTTOM) !== 0;
@@ -108,8 +107,8 @@ export const hitTestSector = (
 		}
 		if (0 < strokeWidth) {
 			const s = strokeWidth * ss;
-			const arc = strokeSideArc || isFull ? s : 0;
-			const sides = strokeSideBottom && !isFull ? s : 0;
+			const arc = strokeSideArc ? s : 0;
+			const sides = strokeSideBottom ? s : 0;
 			if (!isInSector(x, y, ax, ay, st, ct, arc, sides)) {
 				return true;
 			}
