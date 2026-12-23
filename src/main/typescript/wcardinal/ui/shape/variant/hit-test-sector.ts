@@ -12,7 +12,7 @@ import { toSectorAngleEccentric } from "./to-sector-angle-eccentric";
 /**
  * Tests whether the point is in the sector shrunk by `sa` at the arc and by `ss` at the straight sides.
  * If the sector is wider than the semi-ellipse, the sector is the union of the half planes of the straight sides
- * and the straight sides are miter joined at the apex. Otherwise, it is the intersection of them.
+ * and the straight sides are joined around the apex. Otherwise, it is the intersection of them.
  *
  * @param st - The sine of the half central angle
  * @param ct - The cosine of the half central angle
@@ -40,7 +40,16 @@ const isInSector = (
 	const ay1 = st * y;
 	const left = -ct * x + ay1 <= -ss;
 	const right = ct * x + ay1 <= -ss;
-	return ct < 0 ? left || right : left && right;
+	if (ct < 0) {
+		// Restore the arc-facing cone of a reflex sector outside the round join at O.
+		// With r = |OA| = |OB| > 0, A = (-r*st, -r*ct) and B = (r*st, -r*ct):
+		// 0 <= dot(O-A, P-O) = r*(st*x + ct*y) && 0 <= dot(O-B, P-O) = r*(-st*x + ct*y).
+		// Dividing by r, both being nonnegative means st*x <= ct*y && -st*x <= ct*y.
+		// These combine to |st*x| <= ct*y.
+		return left || right || (Math.abs(st * x) <= ct * y && ss * ss <= x * x + y * y);
+	} else {
+		return left && right;
+	}
 };
 
 /**
@@ -90,7 +99,7 @@ export const hitTestSector = (
 		return false;
 	}
 
-	// The sector is the whole ellipse without the straight sides if the half central angle is almost PI.
+	// At a full turn, the arc covers the whole ellipse and the straight sides overlap.
 	const ea = toSectorAngleEccentric(ax, ay, ca);
 	const bx = Math.PI * 0.5 <= ea ? ax : ax * Math.sin(ea);
 	const by = Math.max(0, -ay * Math.cos(ea));
