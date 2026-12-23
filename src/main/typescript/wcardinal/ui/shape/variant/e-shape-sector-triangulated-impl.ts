@@ -31,8 +31,6 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 	/** The inward miter vectors of the arc */
 	protected static readonly WORK_NORMAL_X: number[] = [];
 	protected static readonly WORK_NORMAL_Y: number[] = [];
-	/** The magnitudes of the tangents, that is, the speeds of the arc */
-	protected static readonly WORK_SPEED: number[] = [];
 	/** Q: the points on the normals */
 	protected static readonly WORK_MEDIAL_X: number[] = [];
 	protected static readonly WORK_MEDIAL_Y: number[] = [];
@@ -41,10 +39,6 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 	/** R: the points on the arc shifted outward */
 	protected static readonly WORK_RIM_X: number[] = [];
 	protected static readonly WORK_RIM_Y: number[] = [];
-	/** The vertices of the polygon at the bottom and the remaining vertices when clipping the ears */
-	protected static readonly WORK_POLY_X: number[] = [];
-	protected static readonly WORK_POLY_Y: number[] = [];
-	protected static readonly WORK_POLY_L: number[] = [];
 
 	protected _id: number;
 	protected _parent: EShape;
@@ -891,20 +885,6 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 	 * * Stroke on the arc and the bottom
 	 * * nv: 8n for the strips + 2 * (n + 7) for the polygons at the bottom and the extra vertices
 	 * * ni: 4n for the strips + 2 * (n + 5) for the polygons at the bottom and the extra triangles
-	 *
-	 * Q[k] = P[k] + d[k] Np[k] is the point on the normal Np[k] which is at the same distance d[k]
-	 * from the arc and the straight side AO. The distance to AO is the one to O if the foot of the perpendicular is beyond O.
-	 * Q[k] is clamped on the axis x = 0 for k in [ic, N], where ic is the first k at which Q[k] reaches the axis.
-	 * C is on the axis at the same distance from the line P[ic - 1]P[ic] and from the straight sides (the line AO if the sector is convex,
-	 * the point O otherwise). It is the intersection of the axis and the line Q[ic - 1]Q[ic] before the clamp
-	 * unless Q[ic] comes from the point O in a convex sector, where the line is not the medial axis.
-	 * The distance at C is the one from the line P[ic - 1]P[ic].
-	 * ic is N + 1 if Q[k] does not reach the axis for k in [0, N).
-	 *
-	 * If the sector is wider than the semi-ellipse and h < w, the normals at the lower arc cross the axis y = 0
-	 * before they reach the medial axis of the straight sides, and so do the ones at the upper arc whose mirror images are on the arc.
-	 * Q[k] is clamped on the axis y = 0 for such k in [js, je], and the polygon at the bottom goes
-	 * through JL and JU, the points where the medial axis crosses the axis y = 0, instead of Q[js], ..., Q[je].
 	 */
 	protected updateAll(
 		w: number,
