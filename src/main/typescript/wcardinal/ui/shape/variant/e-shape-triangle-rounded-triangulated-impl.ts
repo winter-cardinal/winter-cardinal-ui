@@ -18,6 +18,7 @@ export class EShapeTriangleRoundedTriangulatedImpl implements EShapeTriangleRoun
 	protected _strokeWidth: number;
 	protected _sizeX: number;
 	protected _sizeY: number;
+	protected _n: number;
 	protected _radius: number;
 	protected _corner: EShapeCorner;
 	protected _vertices: number[];
@@ -40,6 +41,7 @@ export class EShapeTriangleRoundedTriangulatedImpl implements EShapeTriangleRoun
 		this._strokeWidth = 0;
 		this._sizeX = 0;
 		this._sizeY = 0;
+		this._n = EShapeDefaults.CIRCLE_SEGMENT_COUNT >> 2;
 		this._radius = 0;
 		this._corner = EShapeCorner.NONE;
 		this._vertices = [];
@@ -164,7 +166,7 @@ export class EShapeTriangleRoundedTriangulatedImpl implements EShapeTriangleRoun
 		boundary[2] = +ax;
 		boundary[3] = +ay;
 
-		const n = EShapeDefaults.CIRCLE_SEGMENT_COUNT >> 2;
+		const n = this._n;
 		const nv = 9 * n + 6;
 		const ni = 3 * n + 6;
 		this._nvertices = nv;

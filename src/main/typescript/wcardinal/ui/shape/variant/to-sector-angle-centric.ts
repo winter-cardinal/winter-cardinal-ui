@@ -4,8 +4,8 @@
  */
 
 /**
- * Converts the central angle of a sector to the half central angle in [0, PI / 2].
+ * Converts the central angle of a sector to the half central angle in [0, PI].
  */
 export const toSectorAngleCentric = (angle: number): number => {
-	return 0.5 * Math.max(0, Math.min(Math.PI, angle));
+	return Math.max(0, Math.min(Math.PI, 0.5 * angle));
 };

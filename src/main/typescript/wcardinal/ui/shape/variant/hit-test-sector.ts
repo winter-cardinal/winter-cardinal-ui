@@ -11,6 +11,8 @@ import { toSectorAngleEccentric } from "./to-sector-angle-eccentric";
 
 /**
  * Tests whether the point is in the sector shrunk by `sa` at the arc and by `ss` at the straight sides.
+ * If the sector is wider than the semi-ellipse, the sector is the union of the half planes of the straight sides
+ * and the straight sides are joined around the apex. Otherwise, it is the intersection of them.
  *
  * @param st - The sine of the half central angle
  * @param ct - The cosine of the half central angle
@@ -36,14 +38,29 @@ const isInSector = (
 		return false;
 	}
 	const ay1 = st * y;
-	return -ct * x + ay1 <= -ss && ct * x + ay1 <= -ss;
+	const left = -ct * x + ay1 <= -ss;
+	const right = ct * x + ay1 <= -ss;
+	if (ct < 0) {
+		// Restore the arc-facing cone of a reflex sector outside the round join at O.
+		// With r = |OA| = |OB| > 0, A = (-r*st, -r*ct) and B = (r*st, -r*ct):
+		// 0 <= dot(O-A, P-O) = r*(st*x + ct*y) && 0 <= dot(O-B, P-O) = r*(-st*x + ct*y).
+		// Dividing by r, both being nonnegative means st*x <= ct*y && -st*x <= ct*y.
+		// These combine to |st*x| <= ct*y.
+		return left || right || (Math.abs(st * x) <= ct * y && ss * ss <= x * x + y * y);
+	} else {
+		return left && right;
+	}
 };
 
+/**
+ * Tests the fill, which is relative to the bounding box [-bx, +bx] x [-ay, +by] of the sector.
+ */
 const hitTestSectorFill = (
 	shape: EShape,
 	x: number,
 	y: number,
 	bx: number,
+	ay: number,
 	by: number
 ): boolean => {
 	const fill = shape.fill;
@@ -53,14 +70,14 @@ const hitTestSectorFill = (
 			return true;
 		}
 
-		// The fill is relative to the bounding box [-bx, +bx] x [-by, 0] of the sector.
+		const height = ay + by;
 		switch (fill.direction) {
 			case EShapeFillDirection.TOP:
-				return y + by <= percent * by;
+				return y + ay <= percent * height;
 			case EShapeFillDirection.RIGHT:
 				return (1 - percent) * (2 * bx) <= x + bx;
 			case EShapeFillDirection.BOTTOM:
-				return (1 - percent) * by <= y + by;
+				return (1 - percent) * height <= y + ay;
 			case EShapeFillDirection.LEFT:
 				return x + bx <= percent * (2 * bx);
 		}
@@ -82,8 +99,10 @@ export const hitTestSector = (
 		return false;
 	}
 
+	// At a full turn, the arc covers the whole ellipse and the straight sides overlap.
 	const ea = toSectorAngleEccentric(ax, ay, ca);
-	const bx = ax * Math.sin(ea);
+	const bx = Math.PI * 0.5 <= ea ? ax : ax * Math.sin(ea);
+	const by = Math.max(0, -ay * Math.cos(ea));
 	const st = Math.sin(ca);
 	const ct = Math.cos(ca);
 	const fill = shape.fill;
@@ -92,7 +111,7 @@ export const hitTestSector = (
 	const strokeSideBottom = (strokeSide & EShapeStrokeSide.BOTTOM) !== 0;
 	const strokeWidth = strokeSideArc || strokeSideBottom ? sw : 0;
 	if ((fill.enable || 0 < strokeWidth) && isInSector(x, y, ax, ay, st, ct, 0, 0)) {
-		if (fill.enable && hitTestSectorFill(shape, x, y, bx, ay)) {
+		if (fill.enable && hitTestSectorFill(shape, x, y, bx, ay, by)) {
 			return true;
 		}
 		if (0 < strokeWidth) {
