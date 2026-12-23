@@ -57,6 +57,7 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 	protected _angle: number;
 	protected _sizeX: number;
 	protected _sizeY: number;
+	protected _n: number;
 	protected _uvOffsetY: number;
 	protected _vertices: number[];
 	protected _nvertices: number;
@@ -80,6 +81,7 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 		this._angle = 0;
 		this._sizeX = 0;
 		this._sizeY = 0;
+		this._n = EShapeDefaults.CIRCLE_SEGMENT_COUNT >> 1;
 		this._uvOffsetY = 0;
 		this._vertices = [];
 		this._nvertices = 0;
@@ -191,7 +193,7 @@ export class EShapeSectorTriangulatedImpl implements EShapeSectorTriangulated {
 
 	protected update(sx: number, sy: number, angle: number, ssa: boolean, ssb: boolean): void {
 		// The number of the arc segments is 2n and the number of the points on the arc is m.
-		const n = EShapeDefaults.CIRCLE_SEGMENT_COUNT >> 2;
+		const n = this._n;
 		const m = 2 * n + 1;
 		const nv = 4 * (m - 1) + 2 * (n + 7);
 		const ni = 4 * n + 2 * (n + 5);
